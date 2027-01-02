@@ -4,12 +4,13 @@
 //! LiveKit E2EE Voice & Video Call stage (supporting VOIP + camera video in the same call),
 //! history pagination, unread banner, exact row-measured Jump-to-Message gliding, and Jump-to-Present pill.
 
-use kit::icons::{Icon, Lucide};
-use kit::ui::{Button, ButtonSize, ButtonVariant, Pressable};
-use gpui::{rems,
-    App, Entity, FontWeight, ListOffset, MouseButton, SharedString, Window, div, list, prelude::*, px, svg,
+use gpui::{
+    App, Entity, FontWeight, ListOffset, MouseButton, SharedString, Window, div, list, prelude::*,
+    px, rems, svg,
 };
 use hushroom_core::application::Action;
+use kit::icons::{Icon, Lucide};
+use kit::ui::{Button, ButtonSize, ButtonVariant, Pressable};
 
 use crate::ui::{
     store::HushroomStore,
@@ -68,6 +69,7 @@ pub fn render_timeline_with_options(
         has_active_call_ann,
         starter_card,
         invite_count,
+        selected_count,
     ) = {
         let s = store.read(cx);
         let sel_room = s.app.state.selected_room().cloned();
@@ -98,6 +100,7 @@ pub fn render_timeline_with_options(
             active_ann,
             starter_card_eligible(&s),
             s.pending_welcome_count(),
+            s.selected_message_ids.len(),
         )
     };
 
@@ -255,9 +258,10 @@ pub fn render_timeline_with_options(
             scroll_store.update(cx, |s, cx| s.note_timeline_scroll(cx));
         });
         let date_pill = {
-            let scrolling = store.read(cx).timeline_last_scroll.is_some_and(|t| {
-                t.elapsed() < crate::ui::store::HushroomStore::SCROLL_DATE_LINGER
-            });
+            let scrolling = store
+                .read(cx)
+                .timeline_last_scroll
+                .is_some_and(|t| t.elapsed() < crate::ui::store::HushroomStore::SCROLL_DATE_LINGER);
             let top_ix = timeline_list
                 .logical_scroll_top()
                 .item_ix
@@ -479,6 +483,69 @@ pub fn render_timeline_with_options(
                     }),
             )
         })
+        .when(selected_count > 0, |d| {
+            let st_copy = store.clone();
+            let st_clear = store.clone();
+            d.child(
+                div()
+                    .id("multi-message-selection-bar")
+                    .absolute()
+                    .bottom_3()
+                    .left_0()
+                    .right_0()
+                    .flex()
+                    .justify_center()
+                    .child(
+                        div()
+                            .px_4()
+                            .py_2()
+                            .rounded_full()
+                            .bg(p.panel.opacity(0.96))
+                            .border_1()
+                            .border_color(p.accent)
+                            .shadow_lg()
+                            .flex()
+                            .items_center()
+                            .gap_3()
+                            .text_xs()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(p.text)
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1p5()
+                                    .child(
+                                        Icon::new(Lucide::CheckSquare)
+                                            .size(px(14.0))
+                                            .color(p.accent),
+                                    )
+                                    .child(format!(
+                                        "{selected_count} message{} selected",
+                                        if selected_count == 1 { "" } else { "s" }
+                                    )),
+                            )
+                            .child(
+                                Button::new("btn-copy-selected", "Copy Selected")
+                                    .size(ButtonSize::Xs)
+                                    .variant(ButtonVariant::Default)
+                                    .icon(Lucide::Copy)
+                                    .on_click(move |_, _, cx| {
+                                        st_copy.update(cx, |s, cx| s.copy_selected_messages(cx));
+                                    }),
+                            )
+                            .child(
+                                Button::new("btn-clear-selection", "Clear")
+                                    .size(ButtonSize::Xs)
+                                    .variant(ButtonVariant::Ghost)
+                                    .icon(Lucide::X)
+                                    .on_click(move |_, _, cx| {
+                                        st_clear.update(cx, |s, cx| s.clear_selected_messages(cx));
+                                    }),
+                            ),
+                    ),
+            )
+        })
         .into_any_element()
 }
 
@@ -523,16 +590,11 @@ fn render_room_welcome(
                     format!("Welcome to #{name}")
                 }),
         )
-        .child(
-            div()
-                .text_xs()
-                .text_color(p.muted)
-                .child(if direct {
-                    format!("This is the start of your direct message history with {name}.")
-                } else {
-                    format!("This is the start of the #{name} group channel.")
-                }),
-        )
+        .child(div().text_xs().text_color(p.muted).child(if direct {
+            format!("This is the start of your direct message history with {name}.")
+        } else {
+            format!("This is the start of the #{name} group channel.")
+        }))
         .when(encrypted, |d| {
             d.child(
                 div()
@@ -629,11 +691,7 @@ fn render_starter_card(
             .border_color(p.line)
             .bg(p.raised)
             .state_style(kit::base::StateStyle::new().hover(move |st| st.bg(hover_bg)))
-            .child(
-                Icon::new(icon)
-                    .size(px(16.0))
-                    .color(p.accent),
-            )
+            .child(Icon::new(icon).size(px(16.0)).color(p.accent))
             .child(
                 div()
                     .text_sm()
@@ -641,12 +699,7 @@ fn render_starter_card(
                     .text_color(p.text)
                     .child(title),
             )
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(p.muted)
-                    .child(caption),
-            )
+            .child(div().text_xs().text_color(p.muted).child(caption))
             .into_any_element()
     };
 
@@ -688,11 +741,9 @@ fn render_starter_card(
                         .child("No chats yet."),
                 )
                 .child(
-                    div()
-                        .text_xs()
-                        .text_color(p.muted)
-                        .text_center()
-                        .child("Start a conversation, or join a community room to see how it feels."),
+                    div().text_xs().text_color(p.muted).text_center().child(
+                        "Start a conversation, or join a community room to see how it feels.",
+                    ),
                 )
                 .child(
                     div()
@@ -705,14 +756,17 @@ fn render_starter_card(
                 .when(invite_count > 0, |d| {
                     let st = store.clone();
                     d.child(
-                        Button::new("starter-open-invites", format!("Open Inbox ({invite_count} invitations ready)"))
-                            .variant(ButtonVariant::Outline)
-                            .size(ButtonSize::Sm)
-                            .full_width(true)
-                            .icon(Lucide::Inbox)
-                            .on_click(move |_, _, cx| {
-                                st.update(cx, |st, cx| st.open_invites_inbox(cx));
-                            }),
+                        Button::new(
+                            "starter-open-invites",
+                            format!("Open Inbox ({invite_count} invitations ready)"),
+                        )
+                        .variant(ButtonVariant::Outline)
+                        .size(ButtonSize::Sm)
+                        .full_width(true)
+                        .icon(Lucide::Inbox)
+                        .on_click(move |_, _, cx| {
+                            st.update(cx, |st, cx| st.open_invites_inbox(cx));
+                        }),
                     )
                 })
                 .child(

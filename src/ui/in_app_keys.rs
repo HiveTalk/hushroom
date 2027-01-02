@@ -105,6 +105,14 @@ pub const DEFS: &[Def] = &[
         contexts: &[],
     },
     Def {
+        id: "jump_next_unread",
+        label: "Jump to next unread",
+        blurb: "Switches to the next unread conversation without marking it read.",
+        family: Family::Window,
+        defaults: &["alt-shift-down", "secondary-shift-u"],
+        contexts: &[],
+    },
+    Def {
         id: "zoom_in",
         label: "Zoom in",
         blurb: "Makes everything a little bigger.",

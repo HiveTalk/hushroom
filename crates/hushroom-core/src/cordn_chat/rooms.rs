@@ -92,7 +92,11 @@ fn shown_line(
     let line = match line {
         Some(line) => line.to_owned(),
         // Nothing to read: a picture or a file on its own.
-        None if m.tags.iter().any(|t| t.first().map(String::as_str) == Some("imeta")) => {
+        None if m
+            .tags
+            .iter()
+            .any(|t| t.first().map(String::as_str) == Some("imeta")) =>
+        {
             "Attachment".to_owned()
         }
         None => return None,
@@ -203,11 +207,7 @@ impl Cordn {
             // it is named after them until someone gives it a name of its
             // own; an empty name or cordn.net's `:direct_chat:` marker is none.
             let direct = g.member_count == 2 && g.other_member.is_some();
-            let other_pk = if direct {
-                g.other_member.clone()
-            } else {
-                None
-            };
+            let other_pk = if direct { g.other_member.clone() } else { None };
             let peer_profile = other_pk.as_deref().and_then(|pk| profiles.get(pk));
             let name = match meta_name {
                 Some(own) => own,
@@ -449,12 +449,16 @@ impl Cordn {
                     }
                     None => Some(npub),
                 };
-                let is_admin = group
-                    .metadata
-                    .as_ref()
-                    .is_some_and(|m| m.is_admin(&pk));
+                let is_admin = group.metadata.as_ref().is_some_and(|m| m.is_admin(&pk));
+                let is_bot = prof.as_ref().is_some_and(|p| {
+                    p.details.bot
+                        || p.details.name.as_deref().is_some_and(|n| {
+                            let lower = n.to_lowercase();
+                            lower.ends_with("(bot)") || lower.ends_with("[bot]") || lower == "bot"
+                        })
+                });
                 ChatMember {
-                    bot: false,
+                    bot: is_bot,
                     id: pk,
                     name,
                     username,
@@ -591,7 +595,12 @@ mod tests {
         let recent = [
             message("a", text, "kept", vec![]),
             message("b", text, "taken back", vec![]),
-            message("d", hushroom_cordn::chat::kinds::KIND_DELETION, "", about("b", text)),
+            message(
+                "d",
+                hushroom_cordn::chat::kinds::KIND_DELETION,
+                "",
+                about("b", text),
+            ),
         ];
         let (m, content) = newest_shown(&recent).unwrap();
         assert_eq!((m.event_id.as_str(), content.as_str()), ("a", "kept"));
@@ -602,7 +611,12 @@ mod tests {
         let text = hushroom_cordn::chat::kinds::KIND_TEXT;
         let recent = [
             message("a", text, "frist", vec![]),
-            message("e", hushroom_cordn::chat::kinds::KIND_EDIT, "first", about("a", text)),
+            message(
+                "e",
+                hushroom_cordn::chat::kinds::KIND_EDIT,
+                "first",
+                about("a", text),
+            ),
         ];
         let (m, content) = newest_shown(&recent).unwrap();
         assert_eq!((m.event_id.as_str(), content.as_str()), ("a", "first"));

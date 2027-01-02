@@ -1,27 +1,27 @@
 //! Settings preference panes: Messages & Media, Notifications, Sounds,
 //! Keybinds, Advanced, and About.
 
+use gpui::{App, Context, Entity, FontWeight, SharedString, div, prelude::*, px, rems};
+use hushroom_core::{
+    application::Action,
+    sounds::{Sound, SoundSet},
+};
 use kit::icons::Lucide;
 use kit::ui::{
     Alert, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card, CardDensity, Progress,
     Select, Slider,
-};
-use gpui::{rems, App, Context, Entity, FontWeight, SharedString, div, prelude::*, px};
-use hushroom_core::{
-    application::Action,
-    sounds::{Sound, SoundSet},
 };
 
 use crate::{
     autostart, build_info, keybinds,
     ui::{
         browser,
-        layout_prefs::EnterKey,
+        layout_prefs::{EnterKey, NotificationPrivacy},
         store::HushroomStore,
         theme::HushroomPalette,
         updates::UpdateStatus,
         views::{
-            common::{copy_with_toast, render_avatar},
+            common::{SegmentedTab, copy_with_toast, render_avatar, segmented_tabs},
             settings::{NOT_ON_THIS_SYSTEM, toggle_row, unavailable_row},
         },
     },
@@ -126,9 +126,8 @@ pub fn render_chat(store: &Entity<HushroomStore>, cx: &App) -> gpui::AnyElement 
     let st_embeds = store.clone();
     let st_enter = store.clone();
 
-    let mut enter_sel = Select::new("chat-enter-key", "Enter key").selected(
-        EnterKey::ALL.iter().position(|&mode| mode == enter_key),
-    );
+    let mut enter_sel = Select::new("chat-enter-key", "Enter key")
+        .selected(EnterKey::ALL.iter().position(|&mode| mode == enter_key));
     for (ix, mode) in EnterKey::ALL.iter().enumerate() {
         enter_sel = enter_sel.option(
             ix.to_string(),
@@ -230,6 +229,7 @@ pub fn render_notifications(store: &Entity<HushroomStore>, cx: &App) -> gpui::An
 
     let notifs = s.layout.notifications.unwrap_or(true);
     let notif_text = s.layout.notification_text.unwrap_or(true);
+    let privacy = s.layout.effective_notification_privacy();
     let reminders = s.layout.event_reminders.unwrap_or(true);
     let close_tray = s.layout.close_to_tray.unwrap_or(false);
 
@@ -237,6 +237,54 @@ pub fn render_notifications(store: &Entity<HushroomStore>, cx: &App) -> gpui::An
     let st2 = store.clone();
     let st3 = store.clone();
     let st4 = store.clone();
+    let st_priv = store.clone();
+
+    let privacy_tabs = segmented_tabs(
+        "notif-privacy-tabs",
+        vec![
+            SegmentedTab::new(
+                "priv-full",
+                "Full text",
+                privacy == NotificationPrivacy::FullText,
+            ),
+            SegmentedTab::new(
+                "priv-sender",
+                "Sender only",
+                privacy == NotificationPrivacy::SenderOnly,
+            ),
+            SegmentedTab::new(
+                "priv-nothing",
+                "Nothing",
+                privacy == NotificationPrivacy::Nothing,
+            ),
+        ],
+        &p,
+        move |idx, _, cx| {
+            let mode = match idx {
+                0 => NotificationPrivacy::FullText,
+                1 => NotificationPrivacy::SenderOnly,
+                _ => NotificationPrivacy::Nothing,
+            };
+            st_priv.update(cx, |st, cx| {
+                st.layout.notification_privacy = Some(mode);
+                match mode {
+                    NotificationPrivacy::FullText => {
+                        st.layout.notifications = Some(true);
+                        st.layout.notification_text = Some(true);
+                    }
+                    NotificationPrivacy::SenderOnly => {
+                        st.layout.notifications = Some(true);
+                        st.layout.notification_text = Some(false);
+                    }
+                    NotificationPrivacy::Nothing => {
+                        st.layout.notifications = Some(false);
+                    }
+                }
+                st.schedule_save_layout(cx);
+                cx.notify();
+            });
+        },
+    );
 
     const ALERTS: (&str, &str) = if cfg!(target_os = "android") {
         (
@@ -277,7 +325,35 @@ pub fn render_notifications(store: &Entity<HushroomStore>, cx: &App) -> gpui::An
             "Desktop Notifications & Tray"
         });
     let card = if DESKTOP_ALERTS {
-        card.child(toggle_row(
+        card.child(
+            div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap_1p5()
+                .px_3()
+                .py_2()
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_0p5()
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_weight(FontWeight::MEDIUM)
+                                .child("Notification Privacy"),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(p.muted)
+                                .child("Choose whether banners show full message excerpts, sender names only, or no alert."),
+                        ),
+                )
+                .child(privacy_tabs),
+        )
+        .child(toggle_row(
             "notif-en",
             ALERTS.0,
             ALERTS.1,
@@ -438,11 +514,7 @@ pub fn render_sounds(store: &Entity<HushroomStore>, cx: &App) -> gpui::AnyElemen
                                         .text_color(p.secondary)
                                         .child("Master Notification Sound Volume"),
                                 )
-                                .child(
-                                    div()
-                                        .text_color(p.muted)
-                                        .child(format!("{sound_vol:.0}%")),
-                                ),
+                                .child(div().text_color(p.muted).child(format!("{sound_vol:.0}%"))),
                         )
                         .child(
                             Slider::new("snd-master-vol", sound_vol)
@@ -463,43 +535,53 @@ pub fn render_sounds(store: &Entity<HushroomStore>, cx: &App) -> gpui::AnyElemen
             Card::new()
                 .density(CardDensity::Compact)
                 .title("Individual Sound Cues")
-                .child(
-                    div()
-                        .w_full()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .children(Sound::ALL.iter().enumerate().map(|(ix, &snd)| {
-                    let st_play = store.clone();
-                    let label = format!("{snd:?}");
-                    let per = per_each.get(&snd).copied().unwrap_or(100);
-                    div()
-                        .w_full()
-                        .py_1p5()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .gap_2()
-                        .child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(p.text).child(label))
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_2()
-                                .child(div().text_xs().text_color(p.muted).child(format!("{per}%")))
-                                .child(
-                                    Button::new(SharedString::from(format!("snd-play-{ix}")), "Test")
+                .child(div().w_full().min_w_0().flex().flex_col().gap_1().children(
+                    Sound::ALL.iter().enumerate().map(|(ix, &snd)| {
+                        let st_play = store.clone();
+                        let label = format!("{snd:?}");
+                        let per = per_each.get(&snd).copied().unwrap_or(100);
+                        div()
+                            .w_full()
+                            .py_1p5()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(p.text)
+                                    .child(label),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(p.muted)
+                                            .child(format!("{per}%")),
+                                    )
+                                    .child(
+                                        Button::new(
+                                            SharedString::from(format!("snd-play-{ix}")),
+                                            "Test",
+                                        )
                                         .size(ButtonSize::Xs)
                                         .variant(ButtonVariant::Secondary)
                                         .icon(Lucide::Volume2)
-                                        .on_click(move |_, _, cx| {
-                                            st_play.read(cx).play_sound(snd);
-                                        }),
-                                ),
-                        )
-                })),
-                ),
+                                        .on_click(
+                                            move |_, _, cx| {
+                                                st_play.read(cx).play_sound(snd);
+                                            },
+                                        ),
+                                    ),
+                            )
+                    }),
+                )),
         )
         .into_any_element()
 }
@@ -634,14 +716,8 @@ pub fn render_keybinds(store: &Entity<HushroomStore>, cx: &App) -> gpui::AnyElem
                         .icon(Lucide::Plus)
                         .on_click(move |_, _, cx| {
                             st_add.update(cx, |st, cx| {
-                                let next_id = st
-                                    .layout
-                                    .keybinds
-                                    .iter()
-                                    .map(|b| b.id)
-                                    .max()
-                                    .unwrap_or(0)
-                                    + 1;
+                                let next_id =
+                                    st.layout.keybinds.iter().map(|b| b.id).max().unwrap_or(0) + 1;
                                 st.layout.keybinds.push(keybinds::Binding {
                                     id: next_id,
                                     action: keybinds::Action::Unassigned,
@@ -900,9 +976,10 @@ pub fn render_about(store: &Entity<HushroomStore>, cx: &App) -> gpui::AnyElement
     let s = store.read(cx);
 
     let info = build_info::current();
-    let (status, rel) = s
-        .updates
-        .evaluate(s.layout.update_nightlies, s.layout.skipped_update.as_deref());
+    let (status, rel) = s.updates.evaluate(
+        s.layout.update_nightlies,
+        s.layout.skipped_update.as_deref(),
+    );
     let nightlies = s.layout.update_nightlies;
     let check_auto = s.layout.checks_for_updates();
 
@@ -960,9 +1037,7 @@ pub fn render_about(store: &Entity<HushroomStore>, cx: &App) -> gpui::AnyElement
     let upd_progress = s.updates.progress.clone();
     let upd_error = s.updates.install_error.clone();
     let is_installing = upd_progress.is_some();
-    let install_target = rel
-        .as_ref()
-        .map(crate::update::install::target);
+    let install_target = rel.as_ref().map(crate::update::install::target);
 
     let status_badge = match status {
         UpdateStatus::Idle => Badge::new("Not Checked").variant(BadgeVariant::Secondary),

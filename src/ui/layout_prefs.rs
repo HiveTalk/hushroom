@@ -6,17 +6,17 @@ use std::{
     path::Path,
 };
 
-use kit::{
-    StyleProfile,
-    core::{BaseColor, RadiusPreset},
-};
-use serde::{Deserialize, Serialize};
+use hushroom_core::cordn_chat::InviteLinkStyle;
 use hushroom_core::{
     application::Cosmetics,
     clock,
     sounds::{Sound, SoundSet},
 };
-use hushroom_core::cordn_chat::InviteLinkStyle;
+use kit::{
+    StyleProfile,
+    core::{BaseColor, RadiusPreset},
+};
+use serde::{Deserialize, Serialize};
 
 use super::theme::{self, ClientStyle, CustomTheme};
 
@@ -100,6 +100,19 @@ pub enum MessageDensity {
     #[default]
     Cozy,
     Compact,
+}
+
+/// How much detail desktop notification alerts include.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum NotificationPrivacy {
+    /// Full message preview with excerpt and sender.
+    #[default]
+    FullText,
+    /// Author name and "New message" without message text content.
+    SenderOnly,
+    /// Do not display notification alerts.
+    Nothing,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -347,6 +360,7 @@ pub struct Layout {
     pub soundboard_muted_people: BTreeSet<String>,
     pub notifications: Option<bool>,
     pub notification_text: Option<bool>,
+    pub notification_privacy: Option<NotificationPrivacy>,
     /// Whether a calendar event about to start is reminded of. On unless
     /// turned off.
     pub event_reminders: Option<bool>,
@@ -468,8 +482,8 @@ impl Layout {
             Ok(json) => {
                 let tmp = root.join("layout.json.tmp");
                 let dst = root.join(LAYOUT_FILE);
-                if let Err(error) = std::fs::write(&tmp, &json)
-                    .and_then(|()| std::fs::rename(&tmp, &dst))
+                if let Err(error) =
+                    std::fs::write(&tmp, &json).and_then(|()| std::fs::rename(&tmp, &dst))
                 {
                     tracing::warn!(%error, "could not save layout preferences");
                 }
@@ -481,6 +495,20 @@ impl Layout {
     /// Whether Hushroom looks for a newer release when it starts.
     pub fn checks_for_updates(&self) -> bool {
         self.checks_for_updates_in(crate::build_info::current().channel())
+    }
+
+    /// Returns the effective notification privacy mode.
+    pub fn effective_notification_privacy(&self) -> NotificationPrivacy {
+        if let Some(privacy) = self.notification_privacy {
+            return privacy;
+        }
+        if self.notifications == Some(false) {
+            NotificationPrivacy::Nothing
+        } else if self.notification_text == Some(false) {
+            NotificationPrivacy::SenderOnly
+        } else {
+            NotificationPrivacy::FullText
+        }
     }
 
     /// A person's choice if they made one. Otherwise a release looks, so
@@ -621,12 +649,12 @@ impl Layout {
     }
 
     pub fn apply_audio(&self) {
-        hushroom_core::volume::set_microphone(hushroom_core::volume::from_slider(
-            f32::from(self.mic_vol()),
-        ));
-        hushroom_core::volume::set_speakers(hushroom_core::volume::from_slider(
-            f32::from(self.speaker_vol()),
-        ));
+        hushroom_core::volume::set_microphone(hushroom_core::volume::from_slider(f32::from(
+            self.mic_vol(),
+        )));
+        hushroom_core::volume::set_speakers(hushroom_core::volume::from_slider(f32::from(
+            self.speaker_vol(),
+        )));
         hushroom_core::noise::set_sensitivity(self.sensitivity() as f32);
         hushroom_core::noise::set(self.noise_suppression);
         hushroom_core::noise::set_strength(self.noise_strength);
@@ -688,19 +716,31 @@ mod tests {
     #[test]
     fn a_new_install_starts_with_folder_rail_and_keeps_it() {
         let root = tempfile::tempdir().unwrap();
-        assert_eq!(Layout::read(root.path()).sidebar_layout, SidebarLayout::FolderRail);
+        assert_eq!(
+            Layout::read(root.path()).sidebar_layout,
+            SidebarLayout::FolderRail
+        );
         std::fs::create_dir(root.path().join("accounts")).unwrap();
-        assert_eq!(Layout::read(root.path()).sidebar_layout, SidebarLayout::FolderRail);
+        assert_eq!(
+            Layout::read(root.path()).sidebar_layout,
+            SidebarLayout::FolderRail
+        );
     }
 
     #[test]
     fn an_existing_install_keeps_its_sidebar_layout() {
         let root = tempfile::tempdir().unwrap();
         std::fs::create_dir(root.path().join("accounts")).unwrap();
-        assert_eq!(Layout::read(root.path()).sidebar_layout, SidebarLayout::Coordinators);
+        assert_eq!(
+            Layout::read(root.path()).sidebar_layout,
+            SidebarLayout::Coordinators
+        );
         for (saved, expect) in [
             (&b"{}"[..], SidebarLayout::Coordinators),
-            (&br#"{"sidebar_layout":"sections"}"#[..], SidebarLayout::Sections),
+            (
+                &br#"{"sidebar_layout":"sections"}"#[..],
+                SidebarLayout::Sections,
+            ),
         ] {
             std::fs::write(root.path().join(LAYOUT_FILE), saved).unwrap();
             assert_eq!(Layout::read(root.path()).sidebar_layout, expect);
@@ -710,7 +750,10 @@ mod tests {
     #[test]
     fn an_earlier_install_that_never_picked_a_theme_keeps_yap() {
         // What 0.1.1 and earlier save for someone who never picked one.
-        for saved in [&b"{}"[..], br#"{"theme": null, "use_anthos_palette": false}"#] {
+        for saved in [
+            &b"{}"[..],
+            br#"{"theme": null, "use_anthos_palette": false}"#,
+        ] {
             let layout = Layout::from_saved(Some(saved), true);
             assert_eq!(layout.theme.as_deref(), Some("yap"));
             let (palette, _, _) = theme::resolve_layout_themes(&layout);
@@ -727,14 +770,20 @@ mod tests {
 
         let root = tempfile::tempdir().unwrap();
         std::fs::write(root.path().join("hushroom.log"), b"").unwrap();
-        assert!(!earlier_install(root.path()), "the log is made before the layout is read");
+        assert!(
+            !earlier_install(root.path()),
+            "the log is made before the layout is read"
+        );
         std::fs::create_dir(root.path().join("account")).unwrap();
         assert!(earlier_install(root.path()));
         let read = Layout::read(root.path());
         assert_eq!(read.theme.as_deref(), Some("yap"));
         // Written at once, so the next start reads the same.
         let saved = std::fs::read(root.path().join(LAYOUT_FILE)).unwrap();
-        assert_eq!(Layout::from_saved(Some(&saved), true).theme.as_deref(), Some("yap"));
+        assert_eq!(
+            Layout::from_saved(Some(&saved), true).theme.as_deref(),
+            Some("yap")
+        );
 
         let before = tempfile::tempdir().unwrap();
         std::fs::create_dir(before.path().join("staircase")).unwrap();
@@ -759,7 +808,13 @@ mod tests {
         .unwrap();
         let mut layout = Layout {
             theme: Some("custom:1".to_owned()),
-            custom_themes: vec![custom.clone(), CustomTheme { id: "custom:2".to_owned(), ..custom }],
+            custom_themes: vec![
+                custom.clone(),
+                CustomTheme {
+                    id: "custom:2".to_owned(),
+                    ..custom
+                },
+            ],
             ..Layout::default()
         };
         layout.delete_custom_theme("custom:2");
@@ -770,7 +825,10 @@ mod tests {
         assert_eq!(layout.theme.as_deref(), Some("hushroom"));
         // Saved and read again, it stays Hushroom.
         let saved = serde_json::to_vec(&layout).unwrap();
-        assert_eq!(Layout::from_saved(Some(&saved), true).theme.as_deref(), Some("hushroom"));
+        assert_eq!(
+            Layout::from_saved(Some(&saved), true).theme.as_deref(),
+            Some("hushroom")
+        );
     }
 
     #[test]
@@ -823,8 +881,7 @@ mod tests {
         // 0.1.0 saved a Show reactions switch, which is gone: a file that
         // has it still reads.
         let old: Layout =
-            serde_json::from_str(r#"{"show_reactions": false, "embedded_notes": false}"#)
-                .unwrap();
+            serde_json::from_str(r#"{"show_reactions": false, "embedded_notes": false}"#).unwrap();
         assert_eq!(old.embedded_notes, Some(false));
         assert_eq!(unset.collapse_long_messages, None);
         assert_eq!(unset.embedded_notes, None);

@@ -11,16 +11,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-use kit::base::{Root, open_root_window};
-use kit::scroll::SmoothScrollState;
-use kit::text::InputState;
-use kit::ui::{toast_error, toast_info, toast_success};
 use gpui::{
-    App, AppContext, Bounds, Context, Entity, RenderImage, SharedString, Size, Task,
-    TitlebarOptions, Window, WindowBounds, WindowHandle, WindowOptions, px,
-    FollowMode, ListAlignment, ListOffset, ListState,
+    App, AppContext, Bounds, Context, Entity, FollowMode, ListAlignment, ListOffset, ListState,
+    RenderImage, SharedString, Size, Task, TitlebarOptions, Window, WindowBounds, WindowHandle,
+    WindowOptions, px,
 };
-use tokio::sync::mpsc::{self, UnboundedSender};
 use hushroom_core::{
     application::{Action, Application, Effect},
     backend::Backend,
@@ -33,9 +28,15 @@ use hushroom_core::{
     sounds::{self, Sound},
     voice,
 };
+use kit::base::{Root, open_root_window};
+use kit::scroll::SmoothScrollState;
+use kit::text::InputState;
+use kit::ui::{toast_error, toast_info, toast_success};
+use tokio::sync::mpsc::{self, UnboundedSender};
 
 use super::{
-    browser, emoji_catalog::{self, EmojiEntry},
+    browser,
+    emoji_catalog::{self, EmojiEntry},
     image_view::ImageView,
     images::ImageCache,
     layout_prefs::{AnthosBaseChoice, InputMode, Layout, MessageDensity, RadiusChoice},
@@ -147,7 +148,6 @@ fn event_name(event: &Event) -> &'static str {
     }
 }
 
-
 /// Events sent from platform OS threads (notifications, tray, single-instance listener, keybinds)
 /// onto GPUI's foreground main task.
 #[derive(Clone, Debug)]
@@ -219,9 +219,9 @@ pub fn inbox_row_model(
                     .map(|jr| InboxRow::ApproveJoin(jr.gid.clone(), jr.requester_pk.clone())),
             );
             rows.extend(
-                sent_join_requests
-                    .iter()
-                    .map(|(coordinator, gid)| InboxRow::StopWaiting(coordinator.clone(), gid.clone())),
+                sent_join_requests.iter().map(|(coordinator, gid)| {
+                    InboxRow::StopWaiting(coordinator.clone(), gid.clone())
+                }),
             );
             rows
         }
@@ -436,9 +436,12 @@ impl SettingsSection {
     pub fn category(self) -> &'static str {
         match self {
             Self::Account | Self::Coordinators | Self::KeyPackages | Self::Relays => "USER & CORDN",
-            Self::Voice | Self::Appearance | Self::Messages | Self::Notifications | Self::Sounds | Self::Keybinds => {
-                "APP SETTINGS"
-            }
+            Self::Voice
+            | Self::Appearance
+            | Self::Messages
+            | Self::Notifications
+            | Self::Sounds
+            | Self::Keybinds => "APP SETTINGS",
             Self::Advanced | Self::About => "SYSTEM",
         }
     }
@@ -655,6 +658,7 @@ pub struct HushroomStore {
     /// the next keystroke as its binding.
     pub recording_in_app_key: Option<&'static str>,
     pub key_recorder: keybinds::Recorder,
+    pub selected_message_ids: std::collections::BTreeSet<String>,
 
     // Audio / camera testers in Voice & Video & Quick Devices
     pub input_meter: Option<InputMeter>,
@@ -1204,16 +1208,15 @@ impl HushroomStore {
                 s.multiline = true;
                 s.min_rows = 1;
                 s.on_change = Some(Arc::new(move |text, _, cx| {
-                    let mut cursor = ci_for_on_change
-                        .read(cx)
-                        .cursor_offset()
-                        .min(text.len());
+                    let mut cursor = ci_for_on_change.read(cx).cursor_offset().min(text.len());
                     let mut text = text;
                     // A space typed after an emoticon standing on its own
                     // turns it into its emoji here, as Discord's composer
                     // does: `set_content` fires no change of its own, so the
                     // flow below goes on with what it made.
-                    if let Some((converted, new_cursor)) = emoticons::convert_trailing(&text, cursor) {
+                    if let Some((converted, new_cursor)) =
+                        emoticons::convert_trailing(&text, cursor)
+                    {
                         ci_for_on_change.update(cx, |inp, cx| {
                             inp.set_content(converted.clone(), cx);
                             inp.move_to(new_cursor, cx);
@@ -1221,7 +1224,8 @@ impl HushroomStore {
                         cursor = new_cursor;
                         text = converted;
                     }
-                    let q = mention::query(&text, cursor).map(|(_, sigil, q)| (sigil, q.to_owned()));
+                    let q =
+                        mention::query(&text, cursor).map(|(_, sigil, q)| (sigil, q.to_owned()));
                     let slash_q = text.starts_with('/').then(|| text.clone());
                     let _ = store_weak.update(cx, |st, cx| {
                         st.autocomplete_idx = 0;
@@ -1331,7 +1335,6 @@ impl HushroomStore {
         let dm_petname_input = single_input("Private nickname...", cx);
         let greeting_input = multi_input("Welcome to the group...", cx);
 
-
         let rail_scroll = observed_scroll(false, cx);
         let sidebar_scroll = observed_scroll(false, cx);
         let right_panel_scroll = observed_scroll(false, cx);
@@ -1398,9 +1401,7 @@ impl HushroomStore {
         let mut app = Application::default();
         // The saved choice, which the switch in settings shows: on unless
         // turned off. Without this it held only once the switch was turned.
-        app.dispatch(Action::StripTracking(
-            layout.strip_tracking.unwrap_or(true),
-        ));
+        app.dispatch(Action::StripTracking(layout.strip_tracking.unwrap_or(true)));
         // And what loads without being asked for, before anything does.
         hushroom_core::chat::set_starting_media_privacy(layout.media_privacy());
         app.dispatch(Action::MediaPrivacy(layout.media_privacy()));
@@ -1443,6 +1444,7 @@ impl HushroomStore {
             recording_keybind_id: None,
             recording_in_app_key: None,
             key_recorder: keybinds::Recorder::default(),
+            selected_message_ids: std::collections::BTreeSet::new(),
 
             input_meter: None,
             testing_mic: false,
@@ -2203,9 +2205,8 @@ impl HushroomStore {
                 // fails "already in this room". Open it once the lists
                 // carry it, the way a room a join request waited on does.
                 if err == "You are already in this room"
-                    && let Some(hushroom_core::cordn::links::CordnLink::Group {
-                        reference, ..
-                    }) = hushroom_core::cordn::links::parse(link).link
+                    && let Some(hushroom_core::cordn::links::CordnLink::Group { reference, .. }) =
+                        hushroom_core::cordn::links::parse(link).link
                 {
                     let rid = hushroom_core::cordn_chat::room_id(&reference.gid);
                     let effects = self.app.apply(Event::RequestedRoomJoined(rid));
@@ -2296,8 +2297,7 @@ impl HushroomStore {
         }
         if matches!(
             &action,
-            Action::Voice(voice::Command::Watch(_) | voice::Command::GoLive(_))
-                | Action::GoToCall
+            Action::Voice(voice::Command::Watch(_) | voice::Command::GoLive(_)) | Action::GoToCall
         ) {
             self.pip_dismissed_key = None;
         }
@@ -2308,6 +2308,7 @@ impl HushroomStore {
             // Going to a conversation leaves the Events page, also when it
             // is the conversation the page was opened over.
             self.events_page = None;
+            self.selected_message_ids.clear();
         }
         let is_send = matches!(action, Action::Send);
         let opens_directory = matches!(action, Action::OpenJoinServer)
@@ -2445,9 +2446,7 @@ impl HushroomStore {
             if let Ok(res) = done_rx.await {
                 let _ = this.update(cx, |st, cx| {
                     st._nip46_qr_task = None;
-                    if st.app.state.account.is_some()
-                        || st.sign_in_tab != SignInTab::RemoteSigner
-                    {
+                    if st.app.state.account.is_some() || st.sign_in_tab != SignInTab::RemoteSigner {
                         return;
                     }
                     match res {
@@ -2455,16 +2454,13 @@ impl HushroomStore {
                             st.nip46_connect_status =
                                 Some("Remote signer connected — opening workspace...".into());
                             st.dispatch(
-                                Action::CordnStart(chat::CordnStart::LoginNip46Session {
-                                    session,
-                                }),
+                                Action::CordnStart(chat::CordnStart::LoginNip46Session { session }),
                                 cx,
                             );
                         }
                         Err(err) => {
-                            st.nip46_connect_status = Some(format!(
-                                "QR session ended ({err}) — click Refresh QR"
-                            ));
+                            st.nip46_connect_status =
+                                Some(format!("QR session ended ({err}) — click Refresh QR"));
                             cx.notify();
                         }
                     }
@@ -2512,9 +2508,10 @@ impl HushroomStore {
                     }
                 }
                 Effect::Notify(alert) => {
-                    if self.layout.notifications.unwrap_or(true) {
+                    let privacy = self.layout.effective_notification_privacy();
+                    if privacy != crate::ui::layout_prefs::NotificationPrivacy::Nothing {
                         let style = notify::Style {
-                            text: self.layout.notification_text.unwrap_or(true),
+                            text: privacy == crate::ui::layout_prefs::NotificationPrivacy::FullText,
                         };
                         // macOS posts from here, through GPUI; the others
                         // from the notifier's own thread.
@@ -2534,9 +2531,10 @@ impl HushroomStore {
                 // reminders are turned off.
                 Effect::Remind(_) if !self.layout.event_reminders.unwrap_or(true) => {}
                 Effect::Remind(alert) => {
-                    if self.layout.notifications.unwrap_or(true) {
+                    let privacy = self.layout.effective_notification_privacy();
+                    if privacy != crate::ui::layout_prefs::NotificationPrivacy::Nothing {
                         let style = notify::Style {
-                            text: self.layout.notification_text.unwrap_or(true),
+                            text: privacy == crate::ui::layout_prefs::NotificationPrivacy::FullText,
                         };
                         #[cfg(target_os = "macos")]
                         notify::macos::show(cx, &alert, style);
@@ -2933,7 +2931,8 @@ impl HushroomStore {
         if self.synced_petname != profile {
             if let Some((_, name)) = &profile {
                 let name = name.clone();
-                self.petname_input.update(cx, |s, cx| s.set_content(name, cx));
+                self.petname_input
+                    .update(cx, |s, cx| s.set_content(name, cx));
             }
             self.synced_petname = profile;
         }
@@ -2946,7 +2945,8 @@ impl HushroomStore {
         if self.synced_dm_petname != dm {
             if let Some((_, name)) = &dm {
                 let name = name.clone();
-                self.dm_petname_input.update(cx, |s, cx| s.set_content(name, cx));
+                self.dm_petname_input
+                    .update(cx, |s, cx| s.set_content(name, cx));
             }
             self.synced_dm_petname = dm;
         }
@@ -2981,7 +2981,8 @@ impl HushroomStore {
                     .map(|d| d.greet_text.clone())
             })
             .unwrap_or_default();
-        self.greeting_input.update(cx, |s, cx| s.set_content(text, cx));
+        self.greeting_input
+            .update(cx, |s, cx| s.set_content(text, cx));
     }
 
     fn after_state_change(&mut self, cx: &mut Context<Self>) {
@@ -3043,7 +3044,8 @@ impl HushroomStore {
             self.timeline_list = new_timeline_list();
             self.timeline_list_sync = (0, None, None);
             self.timeline_row_stamps.clear();
-            self.timeline_viewport.replace(TimelineViewportPass::default());
+            self.timeline_viewport
+                .replace(TimelineViewportPass::default());
             // The room's jumps are counted from nothing again.
             self.synced_jump_seq = NO_JUMP_SEEN;
             self.message_details = None;
@@ -3055,7 +3057,8 @@ impl HushroomStore {
                 .search_shown()
                 .is_some_and(|search| search.everywhere);
             if !keeps_place {
-                self.right_panel_scroll.update(cx, |s, _| s.set_scroll_y_synced(0.0));
+                self.right_panel_scroll
+                    .update(cx, |s, _| s.set_scroll_y_synced(0.0));
             }
         }
 
@@ -3076,7 +3079,11 @@ impl HushroomStore {
         self.ensure_call_timers(cx);
 
         // Sync inline message edit text when entering/leaving edit mode
-        let edit_item = self.app.state.edit().map(|e| (e.item.clone(), e.text.clone()));
+        let edit_item = self
+            .app
+            .state
+            .edit()
+            .map(|e| (e.item.clone(), e.text.clone()));
         match edit_item {
             Some((item, text)) if self.synced_edit_item.as_deref() != Some(&item) => {
                 self.synced_edit_item = Some(item);
@@ -3100,33 +3107,39 @@ impl HushroomStore {
                 && !snap.own_display_name.is_empty()
             {
                 let v = snap.own_display_name.clone();
-                self.profile_display_input.update(cx, |s, cx| s.set_content(v, cx));
+                self.profile_display_input
+                    .update(cx, |s, cx| s.set_content(v, cx));
             }
             if self.profile_name_input.read(cx).content.is_empty() && !snap.own_name.is_empty() {
                 let v = snap.own_name.clone();
-                self.profile_name_input.update(cx, |s, cx| s.set_content(v, cx));
+                self.profile_name_input
+                    .update(cx, |s, cx| s.set_content(v, cx));
             }
             if self.profile_about_input.read(cx).content.is_empty() && !snap.own_about.is_empty() {
                 let v = snap.own_about.clone();
-                self.profile_about_input.update(cx, |s, cx| s.set_content(v, cx));
+                self.profile_about_input
+                    .update(cx, |s, cx| s.set_content(v, cx));
             }
             if self.profile_avatar_input.read(cx).content.is_empty()
                 && let Some(ref pic) = snap.own_picture
             {
                 let v = pic.clone();
-                self.profile_avatar_input.update(cx, |s, cx| s.set_content(v, cx));
+                self.profile_avatar_input
+                    .update(cx, |s, cx| s.set_content(v, cx));
             }
             if self.profile_nip05_input.read(cx).content.is_empty()
                 && let Some(ref nip) = snap.own_nip05
             {
                 let v = nip.clone();
-                self.profile_nip05_input.update(cx, |s, cx| s.set_content(v, cx));
+                self.profile_nip05_input
+                    .update(cx, |s, cx| s.set_content(v, cx));
             }
             if self.profile_banner_input.read(cx).content.is_empty()
                 && let Some(ref banner) = snap.own_banner
             {
                 let v = banner.clone();
-                self.profile_banner_input.update(cx, |s, cx| s.set_content(v, cx));
+                self.profile_banner_input
+                    .update(cx, |s, cx| s.set_content(v, cx));
             }
         }
 
@@ -3177,9 +3190,17 @@ impl HushroomStore {
                 self.channel_picture_input
                     .update(cx, |s, cx| s.set_content(picture, cx));
                 if let hushroom_core::application::ChannelAsk::Edit(ref room) = ch.ask {
-                    self.channel_category_selected = self.app.state.rooms.iter().find(|r| r.id == *room).and_then(|r| {
-                        r.category_id.as_ref().map(|c| c.strip_prefix("staircase:folder:").unwrap_or(c).to_owned())
-                    });
+                    self.channel_category_selected = self
+                        .app
+                        .state
+                        .rooms
+                        .iter()
+                        .find(|r| r.id == *room)
+                        .and_then(|r| {
+                            r.category_id.as_ref().map(|c| {
+                                c.strip_prefix("staircase:folder:").unwrap_or(c).to_owned()
+                            })
+                        });
                 }
             }
         } else {
@@ -3251,12 +3272,7 @@ impl HushroomStore {
         }
     }
 
-    pub fn copy_cordn_invite(
-        &mut self,
-        room: String,
-        web_link: bool,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn copy_cordn_invite(&mut self, room: String, web_link: bool, cx: &mut Context<Self>) {
         if self.backend.is_none() {
             toast_error(
                 "Not connected",
@@ -3268,10 +3284,7 @@ impl HushroomStore {
         #[cfg(feature = "cordn")]
         {
             self.pending_invite_copy = Some(room.clone());
-            self.cordn_cmd(
-                chat::CordnCommand::ShareInviteLink { room, web_link },
-                cx,
-            );
+            self.cordn_cmd(chat::CordnCommand::ShareInviteLink { room, web_link }, cx);
         }
         #[cfg(not(feature = "cordn"))]
         let _ = (room, web_link);
@@ -3291,7 +3304,10 @@ impl HushroomStore {
                 Some(CordnLink::Group { reference, .. }) => {
                     let rid = hushroom_core::cordn_chat::room_id(&reference.gid);
                     let known = self.app.state.rooms.iter().any(|r| r.id == rid);
-                    tracing::info!("open_cordn_link group rid={rid} known={known} rooms={}", self.app.state.rooms.len());
+                    tracing::info!(
+                        "open_cordn_link group rid={rid} known={known} rooms={}",
+                        self.app.state.rooms.len()
+                    );
                     if known {
                         self.dispatch(Action::Open(rid), cx);
                         toast_info("Opened group", None::<&str>, cx);
@@ -3573,9 +3589,7 @@ impl HushroomStore {
         self.testing_camera = true;
         self.camera_preview_feed = Some(feed);
         self.ensure_call_timers(cx);
-        let handle = self
-            .runtime
-            .spawn(Camera::start(None, cam_id, sink));
+        let handle = self.runtime.spawn(Camera::start(None, cam_id, sink));
         cx.spawn(async move |this, cx| {
             let res = handle.await;
             let _ = this.update(cx, |store, cx| {
@@ -3606,7 +3620,10 @@ impl HushroomStore {
             resolution: self.share_resolution,
             fps: self.share_fps.clamp(15, 60),
             high_quality: self.layout.effective_share_high_quality(),
-            max_bitrate_kbps: self.layout.effective_share_bitrate_mbps().saturating_mul(1_000),
+            max_bitrate_kbps: self
+                .layout
+                .effective_share_bitrate_mbps()
+                .saturating_mul(1_000),
             codec: self.layout.effective_share_codec(),
             include_cursor: self.layout.effective_share_include_cursor(),
             source,
@@ -3671,9 +3688,7 @@ impl HushroomStore {
         {
             return Some(format_elapsed_seconds(now_secs.saturating_sub(started)));
         }
-        if self.app.state.voice.active()
-            && self.app.state.voice.room.as_deref() == Some(room_id)
-        {
+        if self.app.state.voice.active() && self.app.state.voice.room.as_deref() == Some(room_id) {
             return Some(self.call_elapsed_text());
         }
         None
@@ -3712,7 +3727,10 @@ impl HushroomStore {
         if let Some(handle) = self.popout_window {
             let store_weak = cx.weak_entity();
             cx.defer(move |app| {
-                if handle.update(app, |_, win, _| win.activate_window()).is_err() {
+                if handle
+                    .update(app, |_, win, _| win.activate_window())
+                    .is_err()
+                {
                     let _ = store_weak.update(app, |s, cx| {
                         s.popout_window = None;
                         s.open_stream_popout(target_tile, cx);
@@ -3821,7 +3839,12 @@ impl HushroomStore {
         let Some(snap) = self.app.state.cordn.as_ref() else {
             return;
         };
-        let order: Vec<String> = snap.folders.live_folders().into_iter().map(|f| f.id.clone()).collect();
+        let order: Vec<String> = snap
+            .folders
+            .live_folders()
+            .into_iter()
+            .map(|f| f.id.clone())
+            .collect();
         let Some(order) = crate::ui::views::chat_list::reordered(&order, moved, onto) else {
             return;
         };
@@ -3836,9 +3859,17 @@ impl HushroomStore {
 
     pub fn open_edit_or_overview_for_room(&mut self, room_id: &str, cx: &mut Context<Self>) {
         self.synced_channel_dialog_room = None;
-        self.channel_category_selected = self.app.state.rooms.iter().find(|r| r.id == room_id).and_then(|r| {
-            r.category_id.as_ref().map(|c| c.strip_prefix("staircase:folder:").unwrap_or(c).to_owned())
-        });
+        self.channel_category_selected = self
+            .app
+            .state
+            .rooms
+            .iter()
+            .find(|r| r.id == room_id)
+            .and_then(|r| {
+                r.category_id
+                    .as_ref()
+                    .map(|c| c.strip_prefix("staircase:folder:").unwrap_or(c).to_owned())
+            });
         self.dispatch(
             Action::AskChannel(hushroom_core::application::ChannelAsk::Edit(
                 room_id.to_owned(),
@@ -4004,7 +4035,10 @@ impl HushroomStore {
         self.sync_call_audio(cx);
 
         if phase == voice::Phase::Connected && prev_phase != voice::Phase::Connected {
-            if self.devices.microphones.is_empty() && self.devices.speakers.is_empty() && !self.devices.loading {
+            if self.devices.microphones.is_empty()
+                && self.devices.speakers.is_empty()
+                && !self.devices.loading
+            {
                 self.refresh_devices(cx);
             }
             self.call_connected_at = Some(Instant::now());
@@ -4149,7 +4183,9 @@ impl HushroomStore {
                                     || v.local_stream_feed.as_ref().is_some_and(|f| f.has_fresh())
                                     || v.participants.iter().any(|p| {
                                         p.video.as_ref().is_some_and(|f| f.has_fresh())
-                                            || p.stream_video.as_ref().is_some_and(|f| f.has_fresh())
+                                            || p.stream_video
+                                                .as_ref()
+                                                .is_some_and(|f| f.has_fresh())
                                     });
                                 if any_fresh {
                                     cx.notify();
@@ -4317,8 +4353,7 @@ impl HushroomStore {
         let old_keys = in_app_keys::resolved_keys(&self.layout.in_app_keybinds, id);
         match new_override {
             Some(key) => {
-                let defaults: Vec<String> =
-                    def.defaults.iter().map(|d| (*d).to_owned()).collect();
+                let defaults: Vec<String> = def.defaults.iter().map(|d| (*d).to_owned()).collect();
                 if defaults == vec![key.clone()] && def.defaults.len() == 1 {
                     // Binding the only default is the default: no override kept.
                     self.layout.in_app_keybinds.remove(id);
@@ -4397,7 +4432,12 @@ impl HushroomStore {
         cx.notify();
     }
 
-    pub fn cycle_theme(&mut self, theme_id: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn cycle_theme(
+        &mut self,
+        theme_id: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.layout.theme = theme_id;
         self.layout.use_anthos_palette = false;
         self.apply_theme_globals(window, cx);
@@ -4431,13 +4471,16 @@ impl HushroomStore {
             self.select_anthos_palette(base, want_dark, window, cx);
             return;
         }
-        let (_, cur_pal, _) = theme::lookup(self.layout.theme.as_deref(), &self.layout.custom_themes);
+        let (_, cur_pal, _) =
+            theme::lookup(self.layout.theme.as_deref(), &self.layout.custom_themes);
         if cur_pal.dark == want_dark {
             return;
         }
-        let cur_custom = self.layout.theme.as_deref().and_then(|id| {
-            self.layout.custom_themes.iter_mut().find(|c| c.id == id)
-        });
+        let cur_custom = self
+            .layout
+            .theme
+            .as_deref()
+            .and_then(|id| self.layout.custom_themes.iter_mut().find(|c| c.id == id));
         if let Some(custom) = cur_custom
             && let Some(twin) = custom.twin
             && twin.dark == want_dark
@@ -4456,7 +4499,12 @@ impl HushroomStore {
         }
     }
 
-    pub fn set_status_bar_visible(&mut self, visible: bool, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn set_status_bar_visible(
+        &mut self,
+        visible: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.layout.status_bar_visible = Some(visible);
         self.apply_theme_globals(window, cx);
         self.schedule_save_layout(cx);
@@ -4594,7 +4642,10 @@ impl HushroomStore {
                     if !store.settings_open {
                         toast_info(
                             "Update available",
-                            Some(format!("Hushroom {} is ready in Settings -> About", rel.tag)),
+                            Some(format!(
+                                "Hushroom {} is ready in Settings -> About",
+                                rel.tag
+                            )),
                             cx,
                         );
                     }
@@ -4623,7 +4674,9 @@ impl HushroomStore {
 
         self._update_poll_task = Some(cx.spawn(async move |this, cx| {
             loop {
-                cx.background_executor().timer(Duration::from_millis(120)).await;
+                cx.background_executor()
+                    .timer(Duration::from_millis(120))
+                    .await;
                 let keep_going = this
                     .update(cx, |st, cx| {
                         if st.updates.progress.is_some() {
@@ -4644,7 +4697,9 @@ impl HushroomStore {
         let (done_tx, done_rx) = tokio::sync::oneshot::channel();
         let bg = self.runtime.spawn(async move {
             let res = match update::client() {
-                Ok(client) => install::prepare(&rt_inner, &client, &release, &target, progress).await,
+                Ok(client) => {
+                    install::prepare(&rt_inner, &client, &release, &target, progress).await
+                }
                 Err(err) => Err(err),
             };
             let _ = done_tx.send(res);
@@ -4756,9 +4811,7 @@ impl HushroomStore {
                     }
                 }
                 None => match hushroom_core::cordn_chat::key_storage(&self.root) {
-                    KeyStorage::Keychain => {
-                        Some("Account key: sealed with this device's keychain")
-                    }
+                    KeyStorage::Keychain => Some("Account key: sealed with this device's keychain"),
                     KeyStorage::File => Some("Account key: a file in the data folder, not sealed"),
                     KeyStorage::None => None,
                 },
@@ -4899,14 +4952,24 @@ impl HushroomStore {
     }
 
     #[allow(dead_code)]
-    pub fn set_anthos_base(&mut self, choice: AnthosBaseChoice, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn set_anthos_base(
+        &mut self,
+        choice: AnthosBaseChoice,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.layout.anthos_base = choice;
         self.apply_theme_globals(window, cx);
         self.schedule_save_layout(cx);
         cx.notify();
     }
 
-    pub fn set_radius(&mut self, choice: RadiusChoice, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn set_radius(
+        &mut self,
+        choice: RadiusChoice,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.layout.radius_preset = choice;
         self.apply_theme_globals(window, cx);
         self.schedule_save_layout(cx);
@@ -5015,8 +5078,7 @@ impl HushroomStore {
             return;
         }
         let base = self.inbox_selected_idx.min(count - 1);
-        self.inbox_selected_idx =
-            (base as isize + delta).rem_euclid(count as isize) as usize;
+        self.inbox_selected_idx = (base as isize + delta).rem_euclid(count as isize) as usize;
         let stride: f32 = match self.inbox_tab {
             InboxTab::Unreads | InboxTab::Mentions => 52.0,
             InboxTab::Invites => 110.0,
@@ -5033,7 +5095,8 @@ impl HushroomStore {
             None
         };
         if let Some(y) = target {
-            self.inbox_scroll.update(cx, |sc, _| sc.set_scroll_y_synced(y));
+            self.inbox_scroll
+                .update(cx, |sc, _| sc.set_scroll_y_synced(y));
         }
         cx.notify();
     }
@@ -5050,7 +5113,8 @@ impl HushroomStore {
         };
         self.inbox_tab = order[next];
         self.inbox_selected_idx = 0;
-        self.inbox_scroll.update(cx, |sc, _| sc.set_scroll_y_synced(0.0));
+        self.inbox_scroll
+            .update(cx, |sc, _| sc.set_scroll_y_synced(0.0));
         cx.notify();
     }
 
@@ -5100,7 +5164,13 @@ impl HushroomStore {
 
     /// Computes which Inbox tab should be active when opening the popout.
     pub fn preferred_inbox_tab(&self) -> InboxTab {
-        let unreads = self.app.state.rooms.iter().filter(|r| r.unread_badge()).count();
+        let unreads = self
+            .app
+            .state
+            .rooms
+            .iter()
+            .filter(|r| r.unread_badge())
+            .count();
         let mentions = self
             .app
             .state
@@ -5110,6 +5180,79 @@ impl HushroomStore {
             .count();
         let invites = self.pending_invite_count();
         resolve_preferred_inbox_tab(self.inbox_tab, unreads, mentions, invites)
+    }
+
+    /// Jumps to the next conversation that has unread messages or mentions,
+    /// cycling through all unread rooms.
+    pub fn jump_to_next_unread(&mut self, cx: &mut Context<Self>) {
+        let current_room_id = self.app.state.selected_room().map(|r| r.id.clone());
+        let unread_rooms: Vec<String> = self
+            .app
+            .state
+            .rooms
+            .iter()
+            .filter(|r| r.unread_badge())
+            .map(|r| r.id.clone())
+            .collect();
+        if unread_rooms.is_empty() {
+            return;
+        }
+        let next_room_id = if let Some(cur) = current_room_id {
+            if let Some(pos) = unread_rooms.iter().position(|id| id == &cur) {
+                let next_pos = (pos + 1) % unread_rooms.len();
+                unread_rooms[next_pos].clone()
+            } else {
+                unread_rooms[0].clone()
+            }
+        } else {
+            unread_rooms[0].clone()
+        };
+        self.dispatch(Action::SelectRoom(next_room_id), cx);
+    }
+
+    /// Toggles selection of a message in the current timeline for bulk actions.
+    pub fn toggle_select_message(&mut self, id: String, cx: &mut Context<Self>) {
+        if self.selected_message_ids.contains(&id) {
+            self.selected_message_ids.remove(&id);
+        } else {
+            self.selected_message_ids.insert(id);
+        }
+        cx.notify();
+    }
+
+    /// Clears any selected messages.
+    pub fn clear_selected_messages(&mut self, cx: &mut Context<Self>) {
+        if !self.selected_message_ids.is_empty() {
+            self.selected_message_ids.clear();
+            cx.notify();
+        }
+    }
+
+    /// Copies all currently selected messages to clipboard and clears selection.
+    pub fn copy_selected_messages(&mut self, cx: &mut Context<Self>) {
+        if self.selected_message_ids.is_empty() {
+            return;
+        }
+        let mut lines = Vec::new();
+        for msg in self.app.state.messages.iter() {
+            if self.selected_message_ids.contains(&msg.id) && !msg.body.is_empty() {
+                lines.push(format!("{}: {}", msg.author, msg.body));
+            }
+        }
+        let count = lines.len();
+        if count > 0 {
+            let combined = lines.join("\n\n");
+            crate::ui::views::common::copy_with_toast(
+                &format!(
+                    "{count} selected message{}",
+                    if count == 1 { "" } else { "s" }
+                ),
+                combined,
+                cx,
+            );
+        }
+        self.selected_message_ids.clear();
+        cx.notify();
     }
 
     /// Toggles the floating Inbox popout, automatically surfacing pending Invites
@@ -5272,7 +5415,9 @@ impl HushroomStore {
         );
 
         if let Some(resolved) = url
-            && let Some(img) = self.images.get_or_queue(&resolved, &self.app.state.pictures)
+            && let Some(img) = self
+                .images
+                .get_or_queue(&resolved, &self.app.state.pictures)
         {
             return Some(img);
         }
@@ -5302,7 +5447,10 @@ impl HushroomStore {
         // Cut short while its top is scrolled out of sight, it would leave
         // the reader among later messages: its top comes back into view.
         let top = list.logical_scroll_top();
-        if collapsing && !list.is_following_tail() && top.item_ix == ix && top.offset_in_item > px(0.0)
+        if collapsing
+            && !list.is_following_tail()
+            && top.item_ix == ix
+            && top.offset_in_item > px(0.0)
         {
             list.scroll_to(ListOffset {
                 item_ix: ix,
@@ -5355,14 +5503,23 @@ impl HushroomStore {
         }
         // Rendered rows include 400px of overdraw. Only advance through rows
         // actually scrolled off the top, never ones preloaded below the fold.
-        let read_through = if at_end || self.app.state.selected_room().is_none_or(|r| r.unread == 0) {
+        let read_through = if at_end || self.app.state.selected_room().is_none_or(|r| r.unread == 0)
+        {
             None
         } else {
-            list.logical_scroll_top().item_ix.checked_sub(1)
+            list.logical_scroll_top()
+                .item_ix
+                .checked_sub(1)
                 .and_then(|ix| messages.get(ix))
                 .map(|msg| msg.item.clone())
         };
-        let key = (room, first_item.clone(), last_item.clone(), at_end, read_through.clone());
+        let key = (
+            room,
+            first_item.clone(),
+            last_item.clone(),
+            at_end,
+            read_through.clone(),
+        );
         {
             let mut vp = self.timeline_viewport.borrow_mut();
             if vp.last_sent.as_ref() == Some(&key) {
@@ -5638,10 +5795,7 @@ pub fn shown_room_invite_link(
 /// Looks up the generated invite link for a Cordn room ID (`"staircase:<gid>"`)
 /// or bare `<gid>` in [`chat::CordnSnapshot::group_links`].
 #[cfg(feature = "cordn")]
-pub fn lookup_room_invite_link<'a>(
-    snap: &'a chat::CordnSnapshot,
-    room: &str,
-) -> Option<&'a str> {
+pub fn lookup_room_invite_link<'a>(snap: &'a chat::CordnSnapshot, room: &str) -> Option<&'a str> {
     snap.group_links
         .get(room)
         .or_else(|| {
@@ -5675,14 +5829,22 @@ fn composer_placeholder(state: &hushroom_core::application::AppState) -> SharedS
             if cfg!(target_os = "android") {
                 format!("Message @{}", room.name).into()
             } else {
-                format!("Message @{} — Enter to send · Shift+Enter for new line", room.name).into()
+                format!(
+                    "Message @{} — Enter to send · Shift+Enter for new line",
+                    room.name
+                )
+                .into()
             }
         }
         Some(room) => {
             if cfg!(target_os = "android") {
                 format!("Message #{}", room.name).into()
             } else {
-                format!("Message #{} — Enter to send · Shift+Enter for new line", room.name).into()
+                format!(
+                    "Message #{} — Enter to send · Shift+Enter for new line",
+                    room.name
+                )
+                .into()
             }
         }
         None => "Write a message...".into(),

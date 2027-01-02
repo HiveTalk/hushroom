@@ -13,6 +13,8 @@ pub mod tools {
     pub const JOIN_REQUEST_STORE: &str = "join_request_store";
     pub const JOIN_REQUEST_TAKE_MANY: &str = "join_request_take_many";
     pub const MSG_POST: &str = "msg_post";
+    pub const MSG_POST_LIVE: &str = "msg_post_live";
+    pub const MSG_POST_LIVE_MANY: &str = "msg_post_live_many";
     pub const MSG_FETCH_MANY: &str = "msg_fetch_many";
     pub const MSG_SUB_MANY: &str = "msg_sub_many";
 }
@@ -205,6 +207,31 @@ pub struct MsgPostOutput {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct MsgPostLiveInput {
+    pub gid: String,
+    pub msg_64: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct MsgPostLiveOutput {
+    pub gid: String,
+    pub at: i64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct MsgPostLiveManyInput {
+    pub messages: Vec<MsgPostLiveInput>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct MsgPostLiveManyOutput {
+    #[serde(default)]
+    pub count: usize,
+    #[serde(default)]
+    pub at: i64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct GroupCursor {
     pub gid: String,
     /// Must be omitted when `None` (coordinator rejects `after: 0`).
@@ -219,10 +246,21 @@ pub struct MsgFetchManyInput {
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct GroupMessageRecord {
+    #[serde(default)]
     pub cursor: i64,
     pub gid: String,
     pub msg_64: String,
     pub at: i64,
+    #[serde(default)]
+    pub live: bool,
+}
+
+impl GroupMessageRecord {
+    /// Whether this record is an ephemeral live signal (e.g. typing or presence,
+    /// having no durable cursor or explicitly marked live).
+    pub fn is_live(&self) -> bool {
+        self.live || self.cursor == 0
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

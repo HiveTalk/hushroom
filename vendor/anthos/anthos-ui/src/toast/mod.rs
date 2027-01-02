@@ -241,11 +241,7 @@ impl Render for ToastHostView {
         }
 
         let compact = resolve_viewport(window, cx).class.is_compact();
-        let corner = if compact {
-            DockCorner::TopRight
-        } else {
-            DockCorner::BottomRight
-        };
+        let corner = DockCorner::TopRight;
         let inset = if compact { px(12.0) } else { px(20.0) };
 
         let toaster_id: ElementId = "anthos_toaster".into();
