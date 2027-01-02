@@ -328,12 +328,11 @@ impl AccountRuntime {
 
     /// Fetches profile metadata for `pubkey_or_npub`.
     ///
-    /// If the profile is new or empty (lacks a name or display name in the local store),
-    /// this attempts fetching from web gateways (`nostr.at` with `njump.me` fallback).
-    /// If web scraping fails, returns empty data, or the gateways are offline, or if the
-    /// profile is already populated (avoiding web scraping overhead), it falls back to
-    /// querying the major Nostr relays (`relay.primal.net`, `relay.damus.io`, `purplepag.es`,
-    /// `nos.lol`, `search.brainstorm.world`).
+    /// First queries major Nostr index relays (`relay.primal.net`, `relay.damus.io`,
+    /// `purplepag.es`, `nos.lol`, `search.brainstorm.world`) for cryptographic kind 0 metadata.
+    /// If major relays return no profile details, and the profile is new or empty (lacks a
+    /// display name in the local store), it falls back to web scraping gateways (`nostr.at`
+    /// with `njump.me` fallback) to minimize overhead.
     ///
     /// Updates the local store, sets the petname if a name was found, triggers relay fetching
     /// with any newly discovered relay hints, and broadcasts `RuntimeEvent::ProfilesUpdated`.
@@ -373,37 +372,53 @@ impl AccountRuntime {
             "wss://search.brainstorm.world".to_string(),
         ];
 
-        // Only perform web scraping for new or empty profiles to minimize overhead.
-        let mut web_data_res = if is_new_or_empty {
-            fetch_web_profile_data(&npub).await.ok()
-        } else {
-            None
-        };
+        // 1. Query major relays first.
+        let _ = self
+            .fetch_profiles_with_hints(std::slice::from_ref(&pk), &big_relays)
+            .await;
 
-        // If web scraping was skipped or failed (gateways offline or empty), fall back to major relays.
-        if web_data_res.is_none() {
-            let _ = self
-                .fetch_profiles_with_hints(std::slice::from_ref(&pk), &big_relays)
-                .await;
+        let mut web_data_res = {
             let store = self.store.locked();
             if let Ok(Some(rec)) = store.profile(&pk)
-                && (rec.details.name.is_some()
-                    || rec.details.display_name.is_some()
-                    || rec.details.picture.is_some())
+                && (rec
+                    .details
+                    .name
+                    .as_ref()
+                    .is_some_and(|n| !n.trim().is_empty())
+                    || rec
+                        .details
+                        .display_name
+                        .as_ref()
+                        .is_some_and(|d| !d.trim().is_empty())
+                    || rec
+                        .details
+                        .picture
+                        .as_ref()
+                        .is_some_and(|p| !p.trim().is_empty()))
             {
-                web_data_res = Some(WebProfileData {
+                Some(WebProfileData {
                     name: rec.details.name.clone(),
                     display_name: rec.details.display_name.clone(),
                     about: rec.details.about.clone(),
                     picture: rec.details.picture.clone(),
                     relays: Vec::new(),
-                });
+                })
+            } else {
+                None
             }
+        };
+
+        // 2. If major relays returned no profile data, fall back to web scraping for new/empty profiles.
+        if web_data_res.is_none()
+            && is_new_or_empty
+            && let Ok(scraped) = fetch_web_profile_data(&npub).await
+        {
+            web_data_res = Some(scraped);
         }
 
         let web_data = web_data_res.ok_or_else(|| {
             RuntimeError::Invalid(
-                "No profile information found on web gateways or major relays".into(),
+                "No profile information found on major relays or web gateways".into(),
             )
         })?;
 
