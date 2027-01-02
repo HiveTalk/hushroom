@@ -1017,13 +1017,13 @@ impl Cordn {
                         .or(data.display_name)
                         .unwrap_or_else(|| pubkey.clone());
                     let _ = events.send(Event::GroupDone(format!(
-                        "Fetched profile for {name} from web gateway"
+                        "Fetched profile for {name}"
                     )));
                     let _ = done_tx.send(Done::RefreshSnapshot);
                 }
                 Err(e) => {
                     let _ = events.send(Event::Error(format!(
-                        "Could not fetch web profile: {e}"
+                        "Could not fetch profile: {e}"
                     )));
                 }
             }

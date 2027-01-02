@@ -326,9 +326,16 @@ impl AccountRuntime {
         );
     }
 
-    /// Fetches profile metadata and discovered relays from web gateways
-    /// (`nostr.at` with `njump.me` fallback), updates the local profile store,
-    /// sets the contact's petname if a name was found, triggers relay fetching
+    /// Fetches profile metadata for `pubkey_or_npub`.
+    ///
+    /// If the profile is new or empty (lacks a name or display name in the local store),
+    /// this attempts fetching from web gateways (`nostr.at` with `njump.me` fallback).
+    /// If web scraping fails, returns empty data, or the gateways are offline, or if the
+    /// profile is already populated (avoiding web scraping overhead), it falls back to
+    /// querying the major Nostr relays (`relay.primal.net`, `relay.damus.io`, `purplepag.es`,
+    /// `nos.lol`, `search.brainstorm.world`).
+    ///
+    /// Updates the local store, sets the petname if a name was found, triggers relay fetching
     /// with any newly discovered relay hints, and broadcasts `RuntimeEvent::ProfilesUpdated`.
     pub async fn fetch_and_apply_web_profile(
         self: &Arc<Self>,
@@ -339,7 +346,66 @@ impl AccountRuntime {
         let npub = crate::nostr::bech32::encode_npub(&pk)
             .ok_or_else(|| RuntimeError::Invalid("failed to encode pubkey to npub".into()))?;
 
-        let web_data = fetch_web_profile_data(&npub).await?;
+        let is_new_or_empty = {
+            let store = self.store.locked();
+            match store.profile(&pk) {
+                Ok(Some(existing)) => {
+                    existing
+                        .details
+                        .name
+                        .as_ref()
+                        .is_none_or(|n| n.trim().is_empty())
+                        && existing
+                            .details
+                            .display_name
+                            .as_ref()
+                            .is_none_or(|d| d.trim().is_empty())
+                }
+                _ => true,
+            }
+        };
+
+        let big_relays = vec![
+            "wss://relay.primal.net".to_string(),
+            "wss://relay.damus.io".to_string(),
+            "wss://purplepag.es".to_string(),
+            "wss://nos.lol".to_string(),
+            "wss://search.brainstorm.world".to_string(),
+        ];
+
+        // Only perform web scraping for new or empty profiles to minimize overhead.
+        let mut web_data_res = if is_new_or_empty {
+            fetch_web_profile_data(&npub).await.ok()
+        } else {
+            None
+        };
+
+        // If web scraping was skipped or failed (gateways offline or empty), fall back to major relays.
+        if web_data_res.is_none() {
+            let _ = self
+                .fetch_profiles_with_hints(std::slice::from_ref(&pk), &big_relays)
+                .await;
+            let store = self.store.locked();
+            if let Ok(Some(rec)) = store.profile(&pk)
+                && (rec.details.name.is_some()
+                    || rec.details.display_name.is_some()
+                    || rec.details.picture.is_some())
+            {
+                web_data_res = Some(WebProfileData {
+                    name: rec.details.name.clone(),
+                    display_name: rec.details.display_name.clone(),
+                    about: rec.details.about.clone(),
+                    picture: rec.details.picture.clone(),
+                    relays: Vec::new(),
+                });
+            }
+        }
+
+        let web_data = web_data_res.ok_or_else(|| {
+            RuntimeError::Invalid(
+                "No profile information found on web gateways or major relays".into(),
+            )
+        })?;
 
         let now = now_unix_secs();
         {
@@ -351,8 +417,13 @@ impl AccountRuntime {
             };
             if let Some(ref n) = web_data.name {
                 details.name = Some(n.clone());
-                details.display_name =
-                    Some(web_data.display_name.clone().unwrap_or_else(|| n.clone()));
+            }
+            if let Some(ref d) = web_data.display_name {
+                details.display_name = Some(d.clone());
+            } else if let Some(ref n) = web_data.name
+                && details.display_name.is_none()
+            {
+                details.display_name = Some(n.clone());
             }
             if let Some(ref pic) = web_data.picture {
                 details.picture = Some(pic.clone());
@@ -376,7 +447,9 @@ impl AccountRuntime {
             let pk_clone = pk.clone();
             let relays = web_data.relays.clone();
             tokio::spawn(async move {
-                let _ = rt.fetch_profiles_with_hints(&[pk_clone], &relays).await;
+                let _ = rt
+                    .fetch_profiles_with_hints(std::slice::from_ref(&pk_clone), &relays)
+                    .await;
             });
         }
 
