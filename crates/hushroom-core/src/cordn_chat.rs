@@ -503,6 +503,9 @@ pub enum CordnCommand {
         pubkey: String,
         petname: Option<String>,
     },
+    FetchWebProfile {
+        pubkey: String,
+    },
     SaveProfile {
         display_name: String,
         name: String,
@@ -1975,9 +1978,27 @@ impl Cordn {
                         let _ = done_tx.send(Done::CoordinatorServerInfo { pubkey, info });
                     });
                 }
+                RuntimeEvent::ProfilesUpdated(pks) => {
+                    let mut pics = Vec::new();
+                    for pk in &pks {
+                        if let Ok(Some(rec)) = self.runtime.store_profile(pk) {
+                            if let Some(pic) = rec.details.picture.filter(|s| !s.is_empty()) {
+                                pics.push(pic);
+                            }
+                        }
+                    }
+                    if !pics.is_empty() {
+                        self.fetch_pictures(pics);
+                    }
+                    self.fetch_missing_join_request_profiles();
+                    self.publish_lists(events);
+                    self.publish_snapshot(events);
+                    if let Some(open) = self.open_room.clone() {
+                        self.publish_room(&open, events);
+                    }
+                }
                 RuntimeEvent::WelcomesUpdated
-                | RuntimeEvent::JoinRequestsUpdated
-                | RuntimeEvent::ProfilesUpdated(_) => {
+                | RuntimeEvent::JoinRequestsUpdated => {
                     self.fetch_missing_join_request_profiles();
                     self.publish_lists(events);
                     self.publish_snapshot(events);

@@ -325,6 +325,257 @@ impl AccountRuntime {
             },
         );
     }
+
+    /// Fetches profile metadata and discovered relays from web gateways
+    /// (`nostr.at` with `njump.me` fallback), updates the local profile store,
+    /// sets the contact's petname if a name was found, triggers relay fetching
+    /// with any newly discovered relay hints, and broadcasts `RuntimeEvent::ProfilesUpdated`.
+    pub async fn fetch_and_apply_web_profile(
+        self: &Arc<Self>,
+        pubkey_or_npub: &str,
+    ) -> Result<WebProfileData, RuntimeError> {
+        let (pk, _) = crate::links::parse_user_target(pubkey_or_npub)
+            .ok_or_else(|| RuntimeError::Invalid("invalid pubkey or npub".into()))?;
+        let npub = crate::nostr::bech32::encode_npub(&pk)
+            .ok_or_else(|| RuntimeError::Invalid("failed to encode pubkey to npub".into()))?;
+
+        let web_data = fetch_web_profile_data(&npub).await?;
+
+        let now = now_unix_secs();
+        {
+            let store = self.store.locked();
+            let mut details = if let Ok(Some(existing)) = store.profile(&pk) {
+                existing.details
+            } else {
+                ProfileDetails::default()
+            };
+            if let Some(ref n) = web_data.name {
+                details.name = Some(n.clone());
+                details.display_name =
+                    Some(web_data.display_name.clone().unwrap_or_else(|| n.clone()));
+            }
+            if let Some(ref pic) = web_data.picture {
+                details.picture = Some(pic.clone());
+            }
+            if let Some(ref abt) = web_data.about {
+                details.about = Some(abt.clone());
+            }
+            store.upsert_profile(&pk, &details, now)?;
+        }
+
+        if let Some(name) = web_data.name.as_ref().or(web_data.display_name.as_ref()) {
+            let _ = self.set_petname(&pk, Some(name));
+        }
+
+        let _ = self
+            .events_tx
+            .send(RuntimeEvent::ProfilesUpdated(vec![pk.clone()]));
+
+        if !web_data.relays.is_empty() {
+            let rt = self.clone();
+            let pk_clone = pk.clone();
+            let relays = web_data.relays.clone();
+            tokio::spawn(async move {
+                let _ = rt.fetch_profiles_with_hints(&[pk_clone], &relays).await;
+            });
+        }
+
+        Ok(web_data)
+    }
+}
+
+/// Details and relays extracted from a web profile gateway (`nostr.at` / `njump.me`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct WebProfileData {
+    pub name: Option<String>,
+    pub display_name: Option<String>,
+    pub about: Option<String>,
+    pub picture: Option<String>,
+    pub relays: Vec<String>,
+}
+
+/// Fetches web profile data from `https://nostr.at/{npub}` with fallback to
+/// `https://njump.me/{npub}`.
+pub async fn fetch_web_profile_data(npub: &str) -> Result<WebProfileData, RuntimeError> {
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(10))
+        .user_agent(
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like \
+             Gecko) Chrome/120.0.0.0 Safari/537.36",
+        )
+        .build()
+        .map_err(|e| RuntimeError::Invalid(format!("HTTP client error: {e}")))?;
+
+    let urls = [
+        format!("https://nostr.at/{npub}"),
+        format!("https://njump.me/{npub}"),
+    ];
+
+    let mut last_err = String::new();
+    for url in urls {
+        match client.get(&url).send().await {
+            Ok(resp) if resp.status().is_success() => {
+                if let Ok(html) = resp.text().await {
+                    let data = parse_web_profile_html(&html, npub);
+                    if data.name.is_some() || data.picture.is_some() || data.about.is_some() {
+                        return Ok(data);
+                    }
+                }
+            }
+            Ok(resp) => {
+                last_err = format!("{url} returned status {}", resp.status());
+            }
+            Err(e) => {
+                last_err = format!("{url} request failed: {e}");
+            }
+        }
+    }
+
+    if last_err.is_empty() {
+        Err(RuntimeError::Invalid(
+            "No profile information found on web gateways".into(),
+        ))
+    } else {
+        Err(RuntimeError::Invalid(last_err))
+    }
+}
+
+/// Parses OpenGraph tags and relay links from gateway HTML.
+pub fn parse_web_profile_html(html: &str, npub: &str) -> WebProfileData {
+    let mut data = WebProfileData::default();
+
+    if let Some(title) = extract_meta_content(html, "og:title") {
+        let trimmed = title.trim();
+        if !trimmed.is_empty()
+            && !trimmed.eq_ignore_ascii_case(npub)
+            && !trimmed.starts_with("npub1")
+            && trimmed != "Nostr"
+            && trimmed != "Untitled"
+        {
+            data.name = Some(trimmed.to_string());
+            data.display_name = Some(trimmed.to_string());
+        }
+    }
+
+    if let Some(image) = extract_meta_content(html, "og:image") {
+        let trimmed = image.trim();
+        if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+            data.picture = Some(trimmed.to_string());
+        }
+    }
+
+    if let Some(desc) = extract_meta_content(html, "og:description") {
+        let trimmed = desc.trim();
+        if !trimmed.is_empty() {
+            data.about = Some(trimmed.to_string());
+        }
+    }
+
+    data.relays = extract_relays_from_html(html);
+    data
+}
+
+fn decode_html_entities(s: &str) -> String {
+    s.replace("&quot;", "\"")
+        .replace("&#34;", "\"")
+        .replace("&apos;", "'")
+        .replace("&#39;", "'")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&amp;", "&")
+        .replace("&#x2F;", "/")
+        .replace("&#47;", "/")
+}
+
+fn extract_meta_content(html: &str, property_or_name: &str) -> Option<String> {
+    let prop_lower = property_or_name.to_ascii_lowercase();
+    let mut rest = html;
+    while let Some(start_idx) = rest.find("<meta") {
+        let after_meta = &rest[start_idx..];
+        let Some(end_idx) = after_meta.find('>') else {
+            break;
+        };
+        let tag = &after_meta[..end_idx];
+        rest = &after_meta[end_idx + 1..];
+
+        let tag_lower = tag.to_ascii_lowercase();
+        let matches_prop = tag_lower.contains(&format!("property=\"{prop_lower}\""))
+            || tag_lower.contains(&format!("property='{prop_lower}'"))
+            || tag_lower.contains(&format!("name=\"{prop_lower}\""))
+            || tag_lower.contains(&format!("name='{prop_lower}'"));
+
+        if matches_prop && let Some(content) = extract_attribute_value(tag, "content") {
+            return Some(decode_html_entities(&content));
+        }
+    }
+    None
+}
+
+fn extract_attribute_value(tag: &str, attr: &str) -> Option<String> {
+    let tag_lower = tag.to_ascii_lowercase();
+    let mut search_from = 0;
+    while let Some(idx) = tag_lower[search_from..].find(attr) {
+        let real_idx = search_from + idx;
+        search_from = real_idx + attr.len();
+        if real_idx > 0 {
+            let prev = tag.as_bytes()[real_idx - 1];
+            if !prev.is_ascii_whitespace() {
+                continue;
+            }
+        }
+        let after = &tag[real_idx + attr.len()..];
+        let trimmed = after.trim_start();
+        if !trimmed.starts_with('=') {
+            continue;
+        }
+        let after_eq = trimmed[1..].trim_start();
+        let quote_char = after_eq.chars().next()?;
+        if quote_char == '"' || quote_char == '\'' {
+            let content_start = &after_eq[1..];
+            let end_idx = content_start.find(quote_char)?;
+            return Some(content_start[..end_idx].to_string());
+        } else {
+            let end_idx = after_eq
+                .find(|c: char| c.is_whitespace() || c == '>')
+                .unwrap_or(after_eq.len());
+            return Some(after_eq[..end_idx].to_string());
+        }
+    }
+    None
+}
+
+fn extract_relays_from_html(html: &str) -> Vec<String> {
+    let mut relays = Vec::new();
+    let mut rest = html;
+    while let Some(idx) = rest.find("/r/") {
+        let after = &rest[idx + 3..];
+        let end = after
+            .find(|c: char| {
+                c == '"'
+                    || c == '\''
+                    || c == '?'
+                    || c == '#'
+                    || c.is_whitespace()
+                    || c == '<'
+                    || c == '>'
+            })
+            .unwrap_or(after.len());
+        let relay_host = after[..end].trim();
+        if !relay_host.is_empty() && relay_host.contains('.') {
+            let full_url = if relay_host.starts_with("wss://") || relay_host.starts_with("ws://") {
+                relay_host.to_string()
+            } else {
+                format!("wss://{relay_host}")
+            };
+            if let Some(norm) = crate::nostr::relay::normalize_relay_url(&full_url)
+                && !relays.contains(&norm)
+            {
+                relays.push(norm);
+            }
+        }
+        rest = &after[end..];
+    }
+    relays
 }
 
 /// What [`AccountRuntime::fetch_nip65_relays`] found.
@@ -437,5 +688,37 @@ mod nip65_tests {
         let (tags, added) = merge_relay_list_tags(&existing, &v(&["wss://a.example/"]));
         assert_eq!(added, 0);
         assert_eq!(tags, existing);
+    }
+
+    #[test]
+    fn parse_web_profile_html_extracts_og_tags_and_relays() {
+        let html = r#"
+            <!doctype html><html><head>
+            <meta property="og:title" content="A Testy Beaver">
+            <meta property="og:image" content="https://image.nostr.build/test.jpg">
+            <meta property="og:description" content="This is a test bio &amp; more.">
+            </head><body>
+            <a itemprop="url" href="/r/theforest.nostr1.com">relay</a>
+            <a itemprop="url" href="/r/relay.snort.social">relay2</a>
+            </body></html>
+        "#;
+        let data = parse_web_profile_html(
+            html,
+            "npub1536gt8hmq3p03j09cetvwnwjk6qflc7jnnncsa62end44n7c7tpqrva04l",
+        );
+        assert_eq!(data.name.as_deref(), Some("A Testy Beaver"));
+        assert_eq!(data.display_name.as_deref(), Some("A Testy Beaver"));
+        assert_eq!(
+            data.picture.as_deref(),
+            Some("https://image.nostr.build/test.jpg")
+        );
+        assert_eq!(data.about.as_deref(), Some("This is a test bio & more."));
+        assert_eq!(
+            data.relays,
+            vec![
+                "wss://theforest.nostr1.com".to_string(),
+                "wss://relay.snort.social".to_string()
+            ]
+        );
     }
 }

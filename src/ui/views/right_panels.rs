@@ -948,6 +948,8 @@ fn render_right_panels_inner(
                                                     )
                                                 })
                                                 .when_some(nostr_profile_url(&target_id), |d, url| {
+                                                    let store_fetch = store.clone();
+                                                    let target_fetch = target_id.clone();
                                                     d.child(
                                                         Button::new("dm-prof-nostr", "View Nostr Profile")
                                                             .size(ButtonSize::Xs)
@@ -956,6 +958,23 @@ fn render_right_panels_inner(
                                                             .full_width(true)
                                                             .on_click(move |_, _, _| {
                                                                 crate::ui::browser::open(&url);
+                                                            }),
+                                                    )
+                                                    .child(
+                                                        Button::new("dm-prof-fetch-nostr", "Fetch from nostr.at")
+                                                            .size(ButtonSize::Xs)
+                                                            .variant(ButtonVariant::Secondary)
+                                                            .icon(Lucide::RefreshCw)
+                                                            .full_width(true)
+                                                            .on_click(move |_, _, cx| {
+                                                                store_fetch.update(cx, |st, cx| {
+                                                                    st.cordn_cmd(
+                                                                        CordnCommand::FetchWebProfile {
+                                                                            pubkey: target_fetch.clone(),
+                                                                        },
+                                                                        cx,
+                                                                    );
+                                                                });
                                                             }),
                                                     )
                                                 })
