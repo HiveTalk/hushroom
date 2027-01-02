@@ -417,6 +417,7 @@ impl Cordn {
                 self.fetch_pictures(urls);
             }
             CordnCommand::LookUpPerson { pubkey } => self.on_look_up_person(pubkey, events),
+            CordnCommand::FetchWebProfile { pubkey } => self.on_fetch_web_profile(pubkey, events),
             CordnCommand::AddCustomEmoji { shortcode, url } => {
                 self.on_add_custom_emoji(shortcode, url, events)
             }
@@ -1002,6 +1003,31 @@ impl Cordn {
                 let _ = rt.fetch_profiles(&[pubkey.to_ascii_lowercase()]).await;
             });
         }
+    }
+
+    fn on_fetch_web_profile(&mut self, pubkey: String, events: &UnboundedSender<Event>) {
+        let rt = self.runtime.clone();
+        let events = events.clone();
+        let done_tx = self.done_tx.clone();
+        self.tasks.spawn(async move {
+            match rt.fetch_and_apply_web_profile(&pubkey).await {
+                Ok(data) => {
+                    let name = data
+                        .name
+                        .or(data.display_name)
+                        .unwrap_or_else(|| pubkey.clone());
+                    let _ = events.send(Event::GroupDone(format!(
+                        "Fetched profile for {name}"
+                    )));
+                    let _ = done_tx.send(Done::RefreshSnapshot);
+                }
+                Err(e) => {
+                    let _ = events.send(Event::Error(format!(
+                        "Could not fetch profile: {e}"
+                    )));
+                }
+            }
+        });
     }
 
     fn on_pins(&mut self, room: String) {

@@ -2170,6 +2170,8 @@ pub fn render_dialogs(
                                                                 hushroom_core::cordn::encode_npub(&prof.id),
                                                                 |row, npub| {
                                                                     let page = format!("https://nostr.at/{npub}");
+                                                                    let st_fetch = store.clone();
+                                                                    let target_fetch = prof.id.clone();
                                                                     row.child(
                                                                         Button::new(
                                                                             "prof-open-nostr",
@@ -2180,6 +2182,25 @@ pub fn render_dialogs(
                                                                         .icon(Lucide::ExternalLink)
                                                                         .on_click(move |_, _, _| {
                                                                             crate::ui::browser::open(&page);
+                                                                        }),
+                                                                    )
+                                                                    .child(
+                                                                        Button::new(
+                                                                            "prof-fetch-nostr",
+                                                                            "Fetch from nostr.at",
+                                                                        )
+                                                                        .size(ButtonSize::Xs)
+                                                                        .variant(ButtonVariant::Ghost)
+                                                                        .icon(Lucide::RefreshCw)
+                                                                        .on_click(move |_, _, cx| {
+                                                                            st_fetch.update(cx, |s, cx| {
+                                                                                s.cordn_cmd(
+                                                                                    CordnCommand::FetchWebProfile {
+                                                                                        pubkey: target_fetch.clone(),
+                                                                                    },
+                                                                                    cx,
+                                                                                );
+                                                                            });
                                                                         }),
                                                                     )
                                                                 },
