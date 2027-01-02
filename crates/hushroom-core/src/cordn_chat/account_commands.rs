@@ -124,6 +124,9 @@ impl Cordn {
             CordnCommand::SetGreetText { room, text } => {
                 self.on_set_greet_text(room, text, events)
             }
+            CordnCommand::PinChat { room, pinned } => {
+                self.on_pin_chat(room, pinned, events)
+            }
             CordnCommand::PollInbox => self.on_poll_inbox().await,
             CordnCommand::DismissAnsweredJoinRequests => {
                 self.on_dismiss_answered_join_requests(events)
@@ -967,6 +970,24 @@ impl Cordn {
                 let _ = events.send(Event::Error(format!(
                     "Couldn't update greeting text: {e}"
                 )));
+            }
+        }
+    }
+
+    fn on_pin_chat(&mut self, room: String, pinned: bool, events: &UnboundedSender<Event>) {
+        let Some(gid) = parse_room(&room).map(str::to_owned) else {
+            return;
+        };
+        match self.runtime.store_folders() {
+            Ok(folders) => {
+                let stamp = (crate::clock::now_ms() / 1000) as i64;
+                let pubkey = self.runtime.pubkey_hex();
+                let by = pubkey.get(..8).unwrap_or(&pubkey);
+                let updated = folders.set_pin_chat(&gid, pinned, stamp, by);
+                self.persist_folders(updated, events);
+            }
+            Err(e) => {
+                let _ = events.send(Event::Error(format!("Couldn't update pinned chat: {e}")));
             }
         }
     }

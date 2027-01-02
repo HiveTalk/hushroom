@@ -142,6 +142,18 @@ impl HushroomStore {
         self.cordn_cmd(CordnCommand::CheckReachable { request, people }, cx);
     }
 
+    /// Asks Brainstorm network for people matching `query`, adding matches to
+    /// the people directory and checking their coordinator reachability.
+    pub fn search_network(&mut self, query: String, cx: &mut gpui::Context<Self>) {
+        let q = query.trim().to_owned();
+        if q.is_empty() {
+            return;
+        }
+        self.dispatch(Action::SearchPeople(q), cx);
+        self.check_people_directory(cx);
+        cx.notify();
+    }
+
     /// Someone typed in by key, by the profile the snapshot has for them
     /// or by a short npub; and whether a profile gave the name.
     fn contact_for(&self, pk: &str) -> (Contact, bool) {
@@ -396,6 +408,35 @@ pub fn render_people_directory(
         ));
     }
     let many_coordinators = dir.coordinators.len() > 1;
+    if !on.query.trim().is_empty() {
+        let st = store.clone();
+        let q = on.query.trim().to_owned();
+        pills = pills.child(div().w(px(1.0)).h(px(14.0)).mx_0p5().bg(p.line));
+        pills = pills.child(
+            div()
+                .id("dir-search-network-pill")
+                .px_2()
+                .py_0p5()
+                .rounded_full()
+                .border_1()
+                .border_color(p.accent)
+                .bg(p.accent_soft)
+                .flex()
+                .items_center()
+                .gap_1p5()
+                .text_size(px(11.0))
+                .text_color(p.accent)
+                .child(Icon::new(Lucide::Globe).size(px(11.0)).color(p.accent))
+                .child("Search Brainstorm")
+                .on_click(move |_, _, cx| {
+                    let q = q.clone();
+                    st.update(cx, |st, cx| {
+                        st.search_network(q, cx);
+                        toast_info("Searching Brainstorm network…", None::<&str>, cx);
+                    });
+                }),
+        );
+    }
     if many_coordinators {
         pills = pills.child(div().w(px(1.0)).h(px(14.0)).mx_0p5().bg(p.line));
         let all = std::iter::once((None, "All coordinators".to_string())).chain(
@@ -446,7 +487,27 @@ pub fn render_people_directory(
         } else {
             "No one else is discoverable on your coordinators yet. Ask them to publish a key package, or paste their npub above."
         };
-        return section.child(note(empty, p)).into_any_element();
+        let mut empty_sec = section.child(note(empty, p));
+        if !options.query.trim().is_empty() {
+            let st = store.clone();
+            let q = options.query.trim().to_owned();
+            empty_sec = empty_sec.child(
+                div().flex().items_center().gap_2().pt_1().child(
+                    Button::new("btn-search-network-empty", "Search Brainstorm Network")
+                        .size(ButtonSize::Sm)
+                        .variant(ButtonVariant::Default)
+                        .icon(Lucide::Globe)
+                        .on_click(move |_, _, cx| {
+                            let q = q.clone();
+                            st.update(cx, |st, cx| {
+                                st.search_network(q, cx);
+                                toast_info("Searching Brainstorm network…", None::<&str>, cx);
+                            });
+                        }),
+                ),
+            );
+        }
+        return empty_sec.into_any_element();
     }
 
     // Only the rows in sight are drawn, so a long list costs no more

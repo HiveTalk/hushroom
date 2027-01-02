@@ -313,6 +313,11 @@ pub enum CordnCommand {
         room: String,
         text: String,
     },
+    /// Pin or unpin a conversation in FolderDoc for multi-device sync.
+    PinChat {
+        room: String,
+        pinned: bool,
+    },
     PollInbox,
     DismissAnsweredJoinRequests,
     Pins {

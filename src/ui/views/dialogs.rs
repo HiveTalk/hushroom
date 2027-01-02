@@ -2851,8 +2851,9 @@ pub fn render_dialogs(
                                             Input::new("universal-invite-pubkey")
                                                 .state(&inv_in)
                                                 .placeholder("npub1..., nprofile1..., or hex pubkey")
-                                                .on_change(move |_, _, cx| {
+                                                .on_change(move |q, _, cx| {
                                                     st_change.update(cx, |st, cx| {
+                                                        st.dispatch(Action::SearchPeople(q), cx);
                                                         st.check_people_directory(cx);
                                                         cx.notify();
                                                     });
