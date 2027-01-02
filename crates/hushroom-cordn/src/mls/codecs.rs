@@ -642,6 +642,34 @@ pub fn generate_cordn_key_package(
     })
 }
 
+pub fn generate_cordn_key_package_with_proof(
+    keys: &crate::nostr::keys::NostrKeys,
+    last_resort: bool,
+) -> Result<GeneratedKeyPackage, GroupError> {
+    let id = normalize_identity(keys.public_key_hex())?;
+    let exts = if last_resort {
+        vec![last_resort_extension()]
+    } else {
+        Vec::new()
+    };
+    let bundle = MlsGroup::generate_key_package_with_proof(
+        id.into_bytes(),
+        Capabilities::cordn_default(),
+        exts,
+        None,
+        Some(keys),
+    )?;
+    let kp_bytes = bundle.key_package.to_tls_bytes();
+    let kp_ref_hex = hex::encode(bundle.key_package.reference());
+    let bundle_bytes = encode_key_package_bundle(&bundle)?;
+    Ok(GeneratedKeyPackage {
+        kp_bytes,
+        kp_ref_hex,
+        bundle_bytes,
+        is_last_resort: bundle.key_package.is_last_resort(),
+    })
+}
+
 pub fn inspect_key_package(kp_bytes: &[u8]) -> Result<KeyPackageInfo, GroupError> {
     let mut r = TlsReader::new(kp_bytes);
     let kp = MlsKeyPackage::decode_tls(&mut r)?;
@@ -734,6 +762,30 @@ impl CordnGroup {
             exts,
             Capabilities::cordn_default(),
             cordn_known_extensions(),
+        )?;
+        Ok(Self {
+            inner,
+            removed_flag: false,
+        })
+    }
+
+    pub fn create_with_proof(
+        gid: &str,
+        keys: &crate::nostr::keys::NostrKeys,
+        metadata: Option<&GroupMetadata>,
+    ) -> Result<Self, GroupError> {
+        let id = normalize_identity(keys.public_key_hex())?;
+        let exts = match metadata {
+            Some(m) => vec![m.to_extension().map_err(GroupError::Invalid)?],
+            None => Vec::new(),
+        };
+        let inner = MlsGroup::create_with_proof(
+            id.into_bytes(),
+            gid.as_bytes().to_vec(),
+            exts,
+            Capabilities::cordn_default(),
+            cordn_known_extensions(),
+            Some(keys),
         )?;
         Ok(Self {
             inner,
@@ -930,6 +982,22 @@ impl CordnGroup {
         self.metadata().is_none_or(|m| m.is_admin(pk_hex))
     }
 
+    /// Checks whether the member leaf at `leaf_index` carries a valid account identity proof (`0x8009`).
+    pub fn is_leaf_confirmed(&self, leaf_index: u32) -> bool {
+        self.inner.is_leaf_confirmed(leaf_index)
+    }
+
+    /// Returns true if the account has at least one leaf in the current tree
+    /// and EVERY leaf for that account is confirmed with a valid `0x8009` proof.
+    pub fn is_account_confirmed(&self, account_hex: &str) -> bool {
+        self.inner.is_account_confirmed(account_hex)
+    }
+
+    /// Returns the set of all confirmed account hex strings in the group.
+    pub fn confirmed_accounts(&self) -> HashSet<String> {
+        self.inner.confirmed_accounts()
+    }
+
     pub fn exporter_group_payload(&self) -> Result<Vec<u8>, GroupError> {
         self.inner
             .exporter_secret(EXPORTER_LABEL_CORDN, EXPORTER_CTX_GROUP_PAYLOAD, 32)
@@ -1003,8 +1071,39 @@ impl CordnGroup {
     }
 
     pub fn commit_remove_member(&mut self, leaf_index: u32) -> Result<CommitResult, GroupError> {
+        self.commit_remove_members(&[leaf_index])
+    }
+
+    pub fn commit_remove_members(
+        &mut self,
+        leaf_indices: &[u32],
+    ) -> Result<CommitResult, GroupError> {
         self.require_admin()?;
-        self.inner.propose_remove(leaf_index)?;
+        let mut target_pks = HashSet::new();
+        for &leaf in leaf_indices {
+            if let Some(pk) = self.inner.member_identity_hex(leaf) {
+                target_pks.insert(pk.trim().to_ascii_lowercase());
+            }
+        }
+        if let Some(mut meta) = self.metadata() {
+            let initial_len = meta.admin_pubkeys.len();
+            meta.admin_pubkeys
+                .retain(|a| !target_pks.contains(&a.trim().to_ascii_lowercase()));
+            if meta.admin_pubkeys.len() != initial_len {
+                let mut kept: Vec<Extension> = self
+                    .inner
+                    .extensions()
+                    .iter()
+                    .filter(|e| e.extension_type != GROUP_METADATA_EXTENSION_TYPE)
+                    .cloned()
+                    .collect();
+                kept.push(meta.to_extension().map_err(GroupError::Invalid)?);
+                self.inner.propose_group_context_extensions(kept);
+            }
+        }
+        for &leaf in leaf_indices {
+            self.inner.propose_remove(leaf)?;
+        }
         self.inner
             .commit(Some((EXPORTER_LABEL_CORDN, EXPORTER_CTX_GROUP_PAYLOAD)))
     }
@@ -1068,6 +1167,10 @@ impl CordnGroup {
             }
             _ => None,
         }
+    }
+
+    pub fn process(&mut self, mls_bytes: &[u8]) -> ProcessOutcome {
+        self.process_with_admin_policy(mls_bytes)
     }
 
     pub fn process_with_admin_policy(&mut self, mls_bytes: &[u8]) -> ProcessOutcome {
