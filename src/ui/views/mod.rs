@@ -12,8 +12,8 @@ pub mod dialogs;
 pub mod events_page;
 pub mod group_details;
 pub mod header;
-pub mod invite_card;
 pub mod inbox;
+pub mod invite_card;
 pub mod message_row;
 pub mod people_directory;
 pub mod profile_card;
@@ -27,16 +27,16 @@ pub mod timeline;
 pub mod voice_waveform;
 pub mod window_bar;
 
+use gpui::{
+    Context, Entity, ExternalPaths, FocusHandle, KeyDownEvent, KeyUpEvent, ModifiersChangedEvent,
+    MouseButton, Render, Window, anchored, deferred, div, point, prelude::*, px,
+};
+use hushroom_core::application::Action;
 use kit::base::resolve_viewport;
 use kit::core::ActiveTheme;
 use kit::primitives::ensure_focus_keybindings;
 use kit::text::ensure_input_keybindings;
 use kit::ui::{Toaster, WorkspaceShell};
-use gpui::{
-    Context, Entity, ExternalPaths, FocusHandle, KeyDownEvent, KeyUpEvent, ModifiersChangedEvent, MouseButton,
-    Render, Window, anchored, deferred, div, point, prelude::*, px,
-};
-use hushroom_core::application::Action;
 
 use super::{store::HushroomStore, theme::HushroomPalette};
 use crate::keybinds::{self, Key};
@@ -146,7 +146,11 @@ fn handle_recorder_key(
 }
 
 /// Saves the shortcut a recording ended with, as the key it was recorded for.
-fn save_recorded(store: &mut HushroomStore, shortcut: keybinds::Shortcut, cx: &mut Context<HushroomStore>) {
+fn save_recorded(
+    store: &mut HushroomStore,
+    shortcut: keybinds::Shortcut,
+    cx: &mut Context<HushroomStore>,
+) {
     if store.recording_ptt {
         store.layout.push_to_talk_key = Some(shortcut);
         store.recording_ptt = false;
@@ -281,8 +285,8 @@ impl Render for HushroomRootView {
             let voice_stage_mode = s.app.state.selected_room().is_some_and(|room| {
                 let in_call_here = s.app.state.voice.active()
                     && s.app.state.voice.room.as_deref() == Some(room.id.as_str());
-                let chess_here = s.chess_activity_open
-                    && s.chess_room_id.as_deref() == Some(room.id.as_str());
+                let chess_here =
+                    s.chess_activity_open && s.chess_room_id.as_deref() == Some(room.id.as_str());
                 room.voice || chess_here || (in_call_here && !s.call_stage_collapsed)
             });
             let selection = s
@@ -297,10 +301,9 @@ impl Render for HushroomRootView {
             let overlay_open = s.app.state.overlay_open() || inbox_open || events_open;
             let writable = !s.app.state.busy
                 && s.app.state.shows_text()
-                && s.app
-                    .state
-                    .selected_room()
-                    .is_some_and(|room| !room.locked && !room.read_only && s.app.state.writable(room));
+                && s.app.state.selected_room().is_some_and(|room| {
+                    !room.locked && !room.read_only && s.app.state.writable(room)
+                });
             let composer_mounts = signed_in && !events_open && !voice_stage_mode && writable;
             let waiting_for_room =
                 selection.is_some() && (!signed_in || s.app.state.busy || !s.app.state.room_ready);
@@ -365,70 +368,78 @@ impl Render for HushroomRootView {
         let store_drawer = self.store.clone();
 
         let body: gpui::AnyElement = if signed_in {
-            let left_nav = (!compact_shell).then(|| sidebar::render_left_navigation(&self.store, window, cx));
+            let left_nav =
+                (!compact_shell).then(|| sidebar::render_left_navigation(&self.store, window, cx));
 
             // The Events page, while it is open, is in the conversation's
             // place.
-            let stage_and_inspector = if let Some(page) =
-                events_page::render(&self.store, window, cx)
-            {
-                page
-            } else if voice_stage_mode {
-                div()
-                    .flex_1()
-                    .h_full()
-                    .min_w_0()
-                    .min_h_0()
-                    .overflow_hidden()
-                    .flex()
-                    .child(call_stage::render_full_call_stage_view(&self.store, window, cx))
-                    .child(right_panels::render_call_chat_drawer(&self.store, window, cx))
-                    .into_any_element()
-            } else {
-                div()
-                    .flex_1()
-                    .h_full()
-                    .min_w_0()
-                    .min_h_0()
-                    .overflow_hidden()
-                    .flex()
-                    .flex_col()
-                    .child(header::render_header(&self.store, window, cx))
-                    .child(
-                        div()
-                            .flex_1()
-                            .w_full()
-                            .min_w_0()
-                            .min_h_0()
-                            .overflow_hidden()
-                            .flex()
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .h_full()
-                                    .min_w_0()
-                                    .min_h_0()
-                                    .overflow_hidden()
-                                    .bg(palette.chat)
-                                    .drag_over::<ExternalPaths>({
-                                        let tint = palette.chat.blend(palette.accent_soft);
-                                        move |style, _, _, _| style.bg(tint)
-                                    })
-                                    .on_drop({
-                                        let store = self.store.clone();
-                                        move |paths: &ExternalPaths, _, cx| {
-                                            composer::stage_dropped(&store, paths, cx)
-                                        }
-                                    })
-                                    .flex()
-                                    .flex_col()
-                                    .child(timeline::render_timeline(&self.store, window, cx))
-                                    .child(composer::render_composer(&self.store, window, cx)),
-                            )
-                            .child(right_panels::render_right_panels(&self.store, window, cx)),
-                    )
-                    .into_any_element()
-            };
+            let stage_and_inspector =
+                if let Some(page) = events_page::render(&self.store, window, cx) {
+                    page
+                } else if voice_stage_mode {
+                    div()
+                        .flex_1()
+                        .h_full()
+                        .min_w_0()
+                        .min_h_0()
+                        .overflow_hidden()
+                        .flex()
+                        .child(call_stage::render_full_call_stage_view(
+                            &self.store,
+                            window,
+                            cx,
+                        ))
+                        .child(right_panels::render_call_chat_drawer(
+                            &self.store,
+                            window,
+                            cx,
+                        ))
+                        .into_any_element()
+                } else {
+                    div()
+                        .flex_1()
+                        .h_full()
+                        .min_w_0()
+                        .min_h_0()
+                        .overflow_hidden()
+                        .flex()
+                        .flex_col()
+                        .child(header::render_header(&self.store, window, cx))
+                        .child(
+                            div()
+                                .flex_1()
+                                .w_full()
+                                .min_w_0()
+                                .min_h_0()
+                                .overflow_hidden()
+                                .flex()
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .h_full()
+                                        .min_w_0()
+                                        .min_h_0()
+                                        .overflow_hidden()
+                                        .bg(palette.chat)
+                                        .drag_over::<ExternalPaths>({
+                                            let tint = palette.chat.blend(palette.accent_soft);
+                                            move |style, _, _, _| style.bg(tint)
+                                        })
+                                        .on_drop({
+                                            let store = self.store.clone();
+                                            move |paths: &ExternalPaths, _, cx| {
+                                                composer::stage_dropped(&store, paths, cx)
+                                            }
+                                        })
+                                        .flex()
+                                        .flex_col()
+                                        .child(timeline::render_timeline(&self.store, window, cx))
+                                        .child(composer::render_composer(&self.store, window, cx)),
+                                )
+                                .child(right_panels::render_right_panels(&self.store, window, cx)),
+                        )
+                        .into_any_element()
+                };
 
             div()
                 .size_full()
@@ -455,46 +466,36 @@ impl Render for HushroomRootView {
                 .size_0()
                 .child(
                     deferred(
-                        anchored()
-                            .position(point(px(0.0), px(0.0)))
-                            .child(
-                                div()
-                                    .id("compact-nav-drawer-layer")
-                                    .relative()
-                                    .w(layer_size.width)
-                                    .h(layer_size.height)
-                                    .occlude()
-                                    .flex()
-                                    .child(
-                                        div()
-                                            .flex_shrink_0()
-                                            .h_full()
-                                            .child(
-                                                sidebar::render_compact_navigation_drawer(
-                                                    &st_drawer_content,
-                                                    window,
-                                                    cx,
-                                                ),
-                                            ),
-                                    )
-                                    .child(
-                                        div()
-                                            .id("compact-nav-drawer-scrim")
-                                            .occlude()
-                                            .flex_1()
-                                            .h_full()
-                                            .bg(gpui::black().opacity(0.45))
-                                            .on_mouse_down(
-                                                MouseButton::Left,
-                                                move |_, _, cx| {
-                                                    st_drawer_close.update(cx, |s, cx| {
-                                                        s.mobile_drawer_open = false;
-                                                        cx.notify();
-                                                    });
-                                                },
-                                            ),
+                        anchored().position(point(px(0.0), px(0.0))).child(
+                            div()
+                                .id("compact-nav-drawer-layer")
+                                .relative()
+                                .w(layer_size.width)
+                                .h(layer_size.height)
+                                .occlude()
+                                .flex()
+                                .child(div().flex_shrink_0().h_full().child(
+                                    sidebar::render_compact_navigation_drawer(
+                                        &st_drawer_content,
+                                        window,
+                                        cx,
                                     ),
-                            ),
+                                ))
+                                .child(
+                                    div()
+                                        .id("compact-nav-drawer-scrim")
+                                        .occlude()
+                                        .flex_1()
+                                        .h_full()
+                                        .bg(gpui::black().opacity(0.45))
+                                        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                                            st_drawer_close.update(cx, |s, cx| {
+                                                s.mobile_drawer_open = false;
+                                                cx.notify();
+                                            });
+                                        }),
+                                ),
+                        ),
                     )
                     .with_priority(90),
                 )
@@ -642,6 +643,11 @@ impl Render for HushroomRootView {
                             store_kd.update(cx, |s, cx| {
                                 let fh = s.search_input.read(cx).focus_handle.clone();
                                 window.focus(&fh, cx);
+                            });
+                        }
+                        "jump_next_unread" => {
+                            store_kd.update(cx, |s, cx| {
+                                s.jump_to_next_unread(cx);
                             });
                         }
                         _ => {}
@@ -862,8 +868,7 @@ impl Render for HushroomRootView {
                                             gpui::ResizeEdge::Top | gpui::ResizeEdge::Bottom => {
                                                 gpui::CursorStyle::ResizeUpDown
                                             }
-                                            gpui::ResizeEdge::Left
-                                            | gpui::ResizeEdge::Right => {
+                                            gpui::ResizeEdge::Left | gpui::ResizeEdge::Right => {
                                                 gpui::CursorStyle::ResizeLeftRight
                                             }
                                             gpui::ResizeEdge::TopLeft

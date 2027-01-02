@@ -1,14 +1,14 @@
 //! Settings -> Coordinators & Relays / Blossom Media servers.
 
+use gpui::{App, Entity, SharedString, div, prelude::*, rems};
+use hushroom_core::chat::{CordnCommand, RelayHealth, RelayState};
 use kit::icons::Lucide;
 use kit::primitives::Side;
 use kit::text::Input;
 use kit::ui::{
     Alert, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card, CardDensity, toast_error,
 };
-use gpui::{rems, App, Entity, SharedString, div, prelude::*};
 use std::collections::HashMap;
-use hushroom_core::chat::{CordnCommand, RelayHealth, RelayState};
 
 use crate::ui::{
     store::HushroomStore,
@@ -20,10 +20,7 @@ use crate::ui::{
 };
 
 /// A relay's entry in the snapshot's health, whose keys have no trailing slash.
-fn health_of<'a>(
-    health: &'a HashMap<String, RelayHealth>,
-    url: &str,
-) -> Option<&'a RelayHealth> {
+fn health_of<'a>(health: &'a HashMap<String, RelayHealth>, url: &str) -> Option<&'a RelayHealth> {
     health.get(url.trim().trim_end_matches('/'))
 }
 
@@ -52,7 +49,9 @@ fn relay_row(
             Some(error) => format!(
                 "Couldn't be reached ({error}). Hushroom won't try it again until you reconnect."
             ),
-            None => "Couldn't be reached. Hushroom won't try it again until you reconnect.".to_owned(),
+            None => {
+                "Couldn't be reached. Hushroom won't try it again until you reconnect.".to_owned()
+            }
         });
     let st_reconnect = store.clone();
     let url_reconnect = url.to_owned();
@@ -75,7 +74,13 @@ fn relay_row(
                 .flex()
                 .flex_col()
                 .gap_0p5()
-                .child(div().text_xs().text_color(p.text).truncate().child(url.to_owned()))
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(p.text)
+                        .truncate()
+                        .child(url.to_owned()),
+                )
                 .when_some(why, |d, why| {
                     d.child(div().text_xs().text_color(p.muted).child(why))
                 }),
@@ -222,6 +227,23 @@ pub fn render_coordinators(store: &Entity<HushroomStore>, cx: &App) -> gpui::Any
                 })
                 .collect();
 
+            let chats_count = c.removal.groups.max(
+                snap.room_details
+                    .values()
+                    .filter(|d| d.coordinator.eq_ignore_ascii_case(&c.pubkey))
+                    .count(),
+            );
+            let connected_relays = c
+                .relays
+                .iter()
+                .filter(|r| health_of(&health, r).map(|h| h.state) == Some(RelayState::Connected))
+                .count();
+            let unreachable_relays = c
+                .relays
+                .iter()
+                .filter(|r| health_of(&health, r).map(|h| h.state) == Some(RelayState::Unreachable))
+                .count();
+
             Card::compact()
                 .density(CardDensity::Compact)
                 .title(if c.label.is_empty() {
@@ -229,12 +251,40 @@ pub fn render_coordinators(store: &Entity<HushroomStore>, cx: &App) -> gpui::Any
                 } else {
                     c.label.clone()
                 })
-                .description(format!("{} · {} relays", short_id(&c.npub), c.relays.len()))
+                .description(format!(
+                    "{} · {} chat{} · {}/{} relays connected{}",
+                    short_id(&c.npub),
+                    chats_count,
+                    if chats_count == 1 { "" } else { "s" },
+                    connected_relays,
+                    c.relays.len(),
+                    if unreachable_relays > 0 {
+                        format!(" ({unreachable_relays} unreachable)")
+                    } else {
+                        String::new()
+                    }
+                ))
                 .header_action(
                     div()
                         .flex()
                         .items_center()
                         .gap_1p5()
+                        .when(chats_count > 0, |d| {
+                            d.child(
+                                Badge::new(format!(
+                                    "{} chat{}",
+                                    chats_count,
+                                    if chats_count == 1 { "" } else { "s" }
+                                ))
+                                .variant(BadgeVariant::Outline),
+                            )
+                        })
+                        .when(connected_relays > 0, |d| {
+                            d.child(Badge::new("Active").variant(BadgeVariant::Secondary))
+                        })
+                        .when(!c.relays.is_empty() && unreachable_relays == c.relays.len(), |d| {
+                            d.child(Badge::new("Offline").variant(BadgeVariant::Destructive))
+                        })
                         .when(c.is_default, |d| {
                             d.child(Badge::new("Default").variant(BadgeVariant::Success))
                         })
@@ -757,110 +807,105 @@ pub fn render_relays(store: &Entity<HushroomStore>, cx: &App) -> gpui::AnyElemen
             card
         };
 
-        card.child(
-                div()
-                    .w_full()
-                    .flex()
-                    .flex_col()
-                    .gap_1p5()
-                    .children(items.iter().enumerate().map(|(ix, url)| {
-                        let st_rm = store.clone();
-                        let mut d_rm = disc_c.clone();
-                        let mut s_rm = sr_c.clone();
-                        let mut b_rm = bl_c.clone();
-                        match kind {
-                            0 => {
-                                d_rm.remove(ix);
-                            }
-                            1 => {
-                                s_rm.remove(ix);
-                            }
-                            _ => {
-                                b_rm.remove(ix);
-                            }
-                        }
-                        let remove = icon_btn(
-                            SharedString::from(format!("rel-rm-{kind}-{ix}")),
-                            Lucide::Trash2,
-                            "Remove",
-                            false,
-                            Side::Left,
-                            &p,
-                            move |_, cx| {
-                                st_rm.update(cx, |st, cx| {
-                                    st.cordn_cmd(
-                                        CordnCommand::SaveRelaySettings {
-                                            discovery_relays: d_rm.clone(),
-                                            search_relays: s_rm.clone(),
-                                            blossom_servers: b_rm.clone(),
-                                        },
-                                        cx,
-                                    );
-                                });
-                            },
-                        );
-                        // Blossom servers are plain HTTPS: there is no
-                        // connection to say anything about.
-                        let health = (kind != 2).then(|| health_of(&health, url)).flatten();
-                        relay_row(
-                            format!("rel-{kind}-{ix}"),
-                            url,
-                            health,
-                            store,
-                            &p,
-                            Some(remove),
-                        )
-                    })),
-            )
-            .footer(
-                div()
-                    .w_full()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        div().flex_1().min_w_0().child(
-                            Input::new(SharedString::from(format!("rel-in-{kind}")))
-                                .state(&input)
-                                .placeholder(if kind == 2 {
-                                    "https://blossom.example.com"
-                                } else {
-                                    "wss://relay.example.com"
-                                }),
-                        ),
-                    )
-                    .child(
-                        Button::new(SharedString::from(format!("rel-add-btn-{kind}")), "Add")
-                            .size(ButtonSize::Sm)
-                            .icon(Lucide::Plus)
-                            .on_click(move |_, _, cx| {
-                                let url = input.read(cx).content.trim().to_owned();
-                                if url.is_empty() {
-                                    return;
-                                }
-                                let mut next_list = items_for_add.clone();
-                                if !next_list.contains(&url) {
-                                    next_list.push(url);
-                                }
-                                let (d_next, s_next, b_next) = match kind {
-                                    0 => (next_list, sr_c.clone(), bl_c.clone()),
-                                    1 => (disc_c.clone(), next_list, bl_c.clone()),
-                                    _ => (disc_c.clone(), sr_c.clone(), next_list),
-                                };
-                                input.update(cx, |i, cx| i.set_content("", cx));
-                                st_add.update(cx, |st, cx| {
-                                    st.cordn_cmd(
-                                        CordnCommand::SaveRelaySettings {
-                                            discovery_relays: d_next,
-                                            search_relays: s_next,
-                                            blossom_servers: b_next,
-                                        },
-                                        cx,
-                                    );
-                                });
+        card.child(div().w_full().flex().flex_col().gap_1p5().children(
+            items.iter().enumerate().map(|(ix, url)| {
+                let st_rm = store.clone();
+                let mut d_rm = disc_c.clone();
+                let mut s_rm = sr_c.clone();
+                let mut b_rm = bl_c.clone();
+                match kind {
+                    0 => {
+                        d_rm.remove(ix);
+                    }
+                    1 => {
+                        s_rm.remove(ix);
+                    }
+                    _ => {
+                        b_rm.remove(ix);
+                    }
+                }
+                let remove = icon_btn(
+                    SharedString::from(format!("rel-rm-{kind}-{ix}")),
+                    Lucide::Trash2,
+                    "Remove",
+                    false,
+                    Side::Left,
+                    &p,
+                    move |_, cx| {
+                        st_rm.update(cx, |st, cx| {
+                            st.cordn_cmd(
+                                CordnCommand::SaveRelaySettings {
+                                    discovery_relays: d_rm.clone(),
+                                    search_relays: s_rm.clone(),
+                                    blossom_servers: b_rm.clone(),
+                                },
+                                cx,
+                            );
+                        });
+                    },
+                );
+                // Blossom servers are plain HTTPS: there is no
+                // connection to say anything about.
+                let health = (kind != 2).then(|| health_of(&health, url)).flatten();
+                relay_row(
+                    format!("rel-{kind}-{ix}"),
+                    url,
+                    health,
+                    store,
+                    &p,
+                    Some(remove),
+                )
+            }),
+        ))
+        .footer(
+            div()
+                .w_full()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    div().flex_1().min_w_0().child(
+                        Input::new(SharedString::from(format!("rel-in-{kind}")))
+                            .state(&input)
+                            .placeholder(if kind == 2 {
+                                "https://blossom.example.com"
+                            } else {
+                                "wss://relay.example.com"
                             }),
                     ),
-            )
+                )
+                .child(
+                    Button::new(SharedString::from(format!("rel-add-btn-{kind}")), "Add")
+                        .size(ButtonSize::Sm)
+                        .icon(Lucide::Plus)
+                        .on_click(move |_, _, cx| {
+                            let url = input.read(cx).content.trim().to_owned();
+                            if url.is_empty() {
+                                return;
+                            }
+                            let mut next_list = items_for_add.clone();
+                            if !next_list.contains(&url) {
+                                next_list.push(url);
+                            }
+                            let (d_next, s_next, b_next) = match kind {
+                                0 => (next_list, sr_c.clone(), bl_c.clone()),
+                                1 => (disc_c.clone(), next_list, bl_c.clone()),
+                                _ => (disc_c.clone(), sr_c.clone(), next_list),
+                            };
+                            input.update(cx, |i, cx| i.set_content("", cx));
+                            st_add.update(cx, |st, cx| {
+                                st.cordn_cmd(
+                                    CordnCommand::SaveRelaySettings {
+                                        discovery_relays: d_next,
+                                        search_relays: s_next,
+                                        blossom_servers: b_next,
+                                    },
+                                    cx,
+                                );
+                            });
+                        }),
+                ),
+        )
     };
 
     div()

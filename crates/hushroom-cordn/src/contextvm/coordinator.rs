@@ -484,6 +484,39 @@ impl CordnCoordinatorApi {
         .await
     }
 
+    /// Posts an ephemeral live signal to `gid` (e.g. typing indicators, presence).
+    /// Live frames carry no durable cursor and are not persisted by the coordinator.
+    pub async fn msg_post_live(
+        &self,
+        gid: &str,
+        msg_64: &str,
+    ) -> Result<MsgPostLiveOutput, ContextVmError> {
+        Self::call_typed(
+            &self.ephemeral,
+            tools::MSG_POST_LIVE,
+            &MsgPostLiveInput {
+                gid: gid.to_string(),
+                msg_64: msg_64.to_string(),
+            },
+            false,
+        )
+        .await
+    }
+
+    /// Posts multiple live signals across groups in a single coordinator call.
+    pub async fn msg_post_live_many(
+        &self,
+        messages: Vec<MsgPostLiveInput>,
+    ) -> Result<MsgPostLiveManyOutput, ContextVmError> {
+        Self::call_typed(
+            &self.ephemeral,
+            tools::MSG_POST_LIVE_MANY,
+            &MsgPostLiveManyInput { messages },
+            false,
+        )
+        .await
+    }
+
     /// Starts reading what the groups hold after their cursors, a page at
     /// a time. Nothing is asked of the coordinator until the first page is.
     pub fn msg_fetch_pages(&self, groups: Vec<GroupCursor>) -> MessagePages {
@@ -518,6 +551,16 @@ impl CordnCoordinatorApi {
         &self,
         groups: Vec<GroupCursor>,
     ) -> Result<MessageSubscription, ContextVmError> {
+        self.msg_sub_many_opts(groups, false).await
+    }
+
+    /// Subscribes to new messages across `groups`, optionally including ephemeral
+    /// live signals (`include_live: true`).
+    pub async fn msg_sub_many_opts(
+        &self,
+        groups: Vec<GroupCursor>,
+        include_live: bool,
+    ) -> Result<MessageSubscription, ContextVmError> {
         if groups.is_empty() {
             return Err(ContextVmError::Protocol(
                 "no groups to subscribe to".to_string(),
@@ -533,7 +576,14 @@ impl CordnCoordinatorApi {
             // the subscription is dropped on the way out.
             let stream = self
                 .ephemeral
-                .stream(tools::MSG_SUB_MANY, json!({ "groups": part }))
+                .stream(
+                    tools::MSG_SUB_MANY,
+                    if include_live {
+                        json!({ "groups": part, "include_live": true })
+                    } else {
+                        json!({ "groups": part })
+                    },
+                )
                 .await?;
             let (mut items, abort) = stream.into_parts();
             subscription.parts.push(abort);
@@ -1095,5 +1145,37 @@ mod tests {
 
         // No groups is not a subscription that waits for ever.
         assert!(api.msg_sub_many(Vec::new()).await.is_err());
+    }
+
+    #[test]
+    fn group_message_record_live_detection() {
+        let durable = serde_json::from_value::<GroupMessageRecord>(json!({
+            "cursor": 42,
+            "gid": "g1",
+            "msg_64": "AA==",
+            "at": 1000,
+        }))
+        .unwrap();
+        assert!(!durable.is_live());
+        assert_eq!(durable.cursor, 42);
+
+        let live_explicit = serde_json::from_value::<GroupMessageRecord>(json!({
+            "cursor": 0,
+            "gid": "g1",
+            "msg_64": "AA==",
+            "at": 1001,
+            "live": true,
+        }))
+        .unwrap();
+        assert!(live_explicit.is_live());
+
+        let live_omitted_cursor = serde_json::from_value::<GroupMessageRecord>(json!({
+            "gid": "g1",
+            "msg_64": "AA==",
+            "at": 1002,
+        }))
+        .unwrap();
+        assert!(live_omitted_cursor.is_live());
+        assert_eq!(live_omitted_cursor.cursor, 0);
     }
 }

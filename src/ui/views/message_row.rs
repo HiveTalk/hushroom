@@ -9,22 +9,22 @@
 
 use std::sync::Arc;
 
-use anthos_chess::{ChessPieceIcon, PieceStyle};
-use kit::icons::{Icon, Lucide};
-use kit::primitives::{Align, Side};
-use kit::ui::{
-    Attachment, Badge, BadgeVariant, Bubble, BubbleVariant,
-    Button, ButtonSize, ButtonVariant, Card, ContextMenu, DropdownMenu, DropdownMenuItem, Marker,
-    MarkerVariant, Message, MessageAlign, Slider,
-};
 use super::voice_waveform::{VoiceState, VoiceWaveform};
-use gpui::{rems, 
+use anthos_chess::{ChessPieceIcon, PieceStyle};
+use gpui::{
     App, CursorStyle, Entity, EntityInputHandler, FontWeight, KeyDownEvent, MouseButton, Role,
-    SharedString, Window, div, img, prelude::*, px, rgb,
+    SharedString, Window, div, img, prelude::*, px, rems, rgb,
 };
 use hushroom_core::{
     application::Action,
     chat::{self, ChatMessage, Delivery},
+};
+use kit::icons::{Icon, Lucide};
+use kit::primitives::{Align, Side};
+use kit::ui::{
+    Attachment, Badge, BadgeVariant, Bubble, BubbleVariant, Button, ButtonSize, ButtonVariant,
+    Card, ContextMenu, DropdownMenu, DropdownMenuItem, Marker, MarkerVariant, Message,
+    MessageAlign, Slider,
 };
 
 use crate::ui::{
@@ -37,7 +37,10 @@ use crate::ui::{
             attach_tooltip, copy_with_toast, file_export_available, icon_btn, render_avatar,
             save_file_async,
         },
-        composer::{ComposerEscape, ComposerNewline, ComposerSend, ComposerSubmit, ensure_composer_keybindings},
+        composer::{
+            ComposerEscape, ComposerNewline, ComposerSend, ComposerSubmit,
+            ensure_composer_keybindings,
+        },
     },
 };
 
@@ -132,6 +135,7 @@ pub fn render_message_row(
         client_style,
         collapse_long,
         expanded,
+        is_selected,
     ) = {
         let s = store.read(cx);
         let author_avatar = s
@@ -140,11 +144,8 @@ pub fn render_message_row(
             .person(&msg.sender)
             .and_then(|m| m.avatar)
             .or_else(|| msg.avatar.clone());
-        let is_editing = s
-            .app
-            .state
-            .edit()
-            .is_some_and(|e| e.item == msg.item);
+        let is_editing = s.app.state.edit().is_some_and(|e| e.item == msg.item);
+        let is_selected = !msg.id.is_empty() && s.selected_message_ids.contains(&msg.id);
         (
             s.layout.message_density,
             s.layout.message_density == MessageDensity::Compact,
@@ -159,6 +160,7 @@ pub fn render_message_row(
             s.layout.client_style,
             s.layout.collapse_long_messages.unwrap_or(true),
             s.expanded_messages.contains(&msg.item),
+            is_selected,
         )
     };
 
@@ -192,7 +194,9 @@ pub fn render_message_row(
                     .text_xs()
                     .text_color(p.muted)
                     .child(if sync_issue {
-                        Icon::new(Lucide::TriangleAlert).size(px(14.0)).color(p.danger)
+                        Icon::new(Lucide::TriangleAlert)
+                            .size(px(14.0))
+                            .color(p.danger)
                     } else {
                         Icon::new(Lucide::Info).size(px(14.0)).color(p.accent)
                     })
@@ -222,7 +226,12 @@ pub fn render_message_row(
                                 }),
                         )
                     })
-                    .child(div().text_size(px(10.5)).text_color(p.faint).child(msg.time.clone())),
+                    .child(
+                        div()
+                            .text_size(px(10.5))
+                            .text_color(p.faint)
+                            .child(msg.time.clone()),
+                    ),
             )
             .into_any_element();
     }
@@ -264,20 +273,23 @@ pub fn render_message_row(
                     st_r.update(cx, |s, cx| s.dispatch(Action::Jump(tid.clone()), cx));
                 }
             })
-            .child(Icon::new(Lucide::CornerDownRight).size(px(12.0)).color(p.reply_spine))
+            .child(
+                Icon::new(Lucide::CornerDownRight)
+                    .size(px(12.0))
+                    .color(p.reply_spine),
+            )
             .child(
                 div()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(r.color.map(rgb).map(gpui::Hsla::from).unwrap_or(p.secondary))
+                    .text_color(
+                        r.color
+                            .map(rgb)
+                            .map(gpui::Hsla::from)
+                            .unwrap_or(p.secondary),
+                    )
                     .child(format!("@{}", r.author)),
             )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .child(r.body.clone()),
-            )
+            .child(div().flex_1().min_w_0().truncate().child(r.body.clone()))
             .into_any_element()
     });
 
@@ -398,12 +410,16 @@ pub fn render_message_row(
                             .items_center()
                             .gap_1p5()
                             .child(
-                                Button::new(SharedString::from(format!("edit-cancel-{ix}")), "Cancel")
-                                    .size(ButtonSize::Xs)
-                                    .variant(ButtonVariant::Ghost)
-                                    .on_click(move |_, _, cx| {
-                                        st_cancel_btn.update(cx, |s, cx| s.dispatch(Action::CancelEdit, cx));
-                                    }),
+                                Button::new(
+                                    SharedString::from(format!("edit-cancel-{ix}")),
+                                    "Cancel",
+                                )
+                                .size(ButtonSize::Xs)
+                                .variant(ButtonVariant::Ghost)
+                                .on_click(move |_, _, cx| {
+                                    st_cancel_btn
+                                        .update(cx, |s, cx| s.dispatch(Action::CancelEdit, cx));
+                                }),
                             )
                             .child(
                                 Button::new(SharedString::from(format!("edit-save-{ix}")), "Save")
@@ -491,7 +507,9 @@ pub fn render_message_row(
             let is_spoiler_revealed = !att.spoiler || revealed_spoilers.contains(&spoiler_key);
             if att.video {
                 let (w, h) = att.dimensions.unwrap_or((480, 270));
-                let scale = (420.0 / w.max(1) as f32).min(280.0 / h.max(1) as f32).min(1.0);
+                let scale = (420.0 / w.max(1) as f32)
+                    .min(280.0 / h.max(1) as f32)
+                    .min(1.0);
                 let disp_w = (w as f32 * scale).clamp(160.0, 420.0);
                 let disp_h = (h as f32 * scale).clamp(90.0, 280.0);
                 let this_video = video_state
@@ -522,7 +540,11 @@ pub fn render_message_row(
                                 cx.stop_propagation();
                                 st_return.update(cx, |s, cx| s.set_video_popout(false, cx));
                             })
-                            .child(Icon::new(Lucide::Minimize2).size(px(18.0)).color(gpui::white().opacity(0.85)))
+                            .child(
+                                Icon::new(Lucide::Minimize2)
+                                    .size(px(18.0))
+                                    .color(gpui::white().opacity(0.85)),
+                            )
                             .child(
                                 div()
                                     .text_xs()
@@ -562,17 +584,20 @@ pub fn render_message_row(
                             });
                         });
                     body = match (frame_img, vid.error.clone()) {
-                        (Some(ri), _) => body.child(
-                            img(ri).size_full().object_fit(gpui::ObjectFit::Contain),
-                        ),
-                        (None, Some(error)) => body.flex().items_center().justify_center().child(
-                            div().text_xs().text_color(p.muted).px_2().child(error),
-                        ),
+                        (Some(ri), _) => {
+                            body.child(img(ri).size_full().object_fit(gpui::ObjectFit::Contain))
+                        }
+                        (None, Some(error)) => body
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(div().text_xs().text_color(p.muted).px_2().child(error)),
                         (None, None) => body.flex().items_center().justify_center().child(
-                            div()
-                                .text_xs()
-                                .text_color(p.muted)
-                                .child(if vid.loading { "Loading video..." } else { "Opening..." }),
+                            div().text_xs().text_color(p.muted).child(if vid.loading {
+                                "Loading video..."
+                            } else {
+                                "Opening..."
+                            }),
                         ),
                     };
                     let st_stop = store.clone();
@@ -616,25 +641,22 @@ pub fn render_message_row(
                                             s.dispatch(Action::Video(chat::VideoCommand::Stop), cx);
                                         });
                                     })
-                                    .child(Icon::new(Lucide::X).size(px(12.0)).color(gpui::white())),
+                                    .child(
+                                        Icon::new(Lucide::X).size(px(12.0)).color(gpui::white()),
+                                    ),
                             )
                         })
                         .when(has_controls, |d| {
-                            d.child(
-                                div()
-                                    .absolute()
-                                    .bottom_0()
-                                    .left_0()
-                                    .right_0()
-                                    .child(render_video_controls_bar(
-                                        store,
-                                        &format!("vid-inline-{ix}-{aix}"),
-                                        &vid,
-                                        pos_ms,
-                                        false,
-                                        &p,
-                                    )),
-                            )
+                            d.child(div().absolute().bottom_0().left_0().right_0().child(
+                                render_video_controls_bar(
+                                    store,
+                                    &format!("vid-inline-{ix}-{aix}"),
+                                    &vid,
+                                    pos_ms,
+                                    false,
+                                    &p,
+                                ),
+                            ))
                         })
                         .into_any_element();
                 }
@@ -696,13 +718,17 @@ pub fn render_message_row(
             if att.image {
                 let preview_img = if is_spoiler_revealed {
                     let s = store.read(cx);
-                    att.preview.as_ref().and_then(|pic| s.images.get_picture(pic))
+                    att.preview
+                        .as_ref()
+                        .and_then(|pic| s.images.get_picture(pic))
                 } else {
                     None
                 };
 
                 let (w, h) = att.dimensions.unwrap_or((360, 220));
-                let scale = (380.0 / w.max(1) as f32).min(260.0 / h.max(1) as f32).min(1.0);
+                let scale = (380.0 / w.max(1) as f32)
+                    .min(260.0 / h.max(1) as f32)
+                    .min(1.0);
                 let disp_w = (w as f32 * scale).clamp(120.0, 380.0);
                 let disp_h = (h as f32 * scale).clamp(90.0, 260.0);
 
@@ -791,9 +817,7 @@ pub fn render_message_row(
                                     .items_center()
                                     .gap(px(3.0))
                                     .child(
-                                        Icon::new(Lucide::Play)
-                                            .size(px(11.0))
-                                            .color(gpui::white()),
+                                        Icon::new(Lucide::Play).size(px(11.0)).color(gpui::white()),
                                     )
                                     .child(
                                         div()
@@ -840,26 +864,25 @@ pub fn render_message_row(
                     // No preview yet: reserve the full dimensioned box so the
                     // row's height never changes when the preview decodes —
                     // unstable row heights defeat the list's scroll anchoring.
-                    None => box_el
-                        .w(px(disp_w))
-                        .h(px(disp_h))
-                        .flex()
-                        .flex_col()
-                        .items_center()
-                        .justify_center()
-                        .gap_1()
-                        .child(Icon::new(Lucide::Image).size(px(20.0)).color(p.muted))
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(p.muted)
-                                .child(if att.preview_failed {
+                    None => {
+                        box_el
+                            .w(px(disp_w))
+                            .h(px(disp_h))
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .justify_center()
+                            .gap_1()
+                            .child(Icon::new(Lucide::Image).size(px(20.0)).color(p.muted))
+                            .child(div().text_xs().text_color(p.muted).child(
+                                if att.preview_failed {
                                     "Preview unavailable"
                                 } else {
                                     "Loading…"
-                                }),
-                        )
-                        .into_any_element(),
+                                },
+                            ))
+                            .into_any_element()
+                    }
                 };
             }
 
@@ -880,16 +903,22 @@ pub fn render_message_row(
                     )
                     .on_click(move |_, _, cx| {
                         let item_cb = save_item.clone();
-                        save_file_async("Save Attachment", save_name.clone(), &st_save, cx, move |path, s, cx| {
-                            s.dispatch(
-                                Action::SaveAttachment {
-                                    item: item_cb,
-                                    index: aix,
-                                    path,
-                                },
-                                cx,
-                            );
-                        });
+                        save_file_async(
+                            "Save Attachment",
+                            save_name.clone(),
+                            &st_save,
+                            cx,
+                            move |path, s, cx| {
+                                s.dispatch(
+                                    Action::SaveAttachment {
+                                        item: item_cb,
+                                        index: aix,
+                                        path,
+                                    },
+                                    cx,
+                                );
+                            },
+                        );
                     })
             } else {
                 match att.size {
@@ -985,18 +1014,18 @@ pub fn render_message_row(
                     })
                     .child(
                         VoiceWaveform::new(
-                        SharedString::from(format!("vm-wave-{ix}")),
-                        if playing {
-                            VoiceState::Speaking
-                        } else {
-                            VoiceState::Idle
-                        },
-                    )
-                    .bar_count(28)
-                    .samples(samples)
-                    .live_animate(playing)
-                    .height(px(24.0)),
-                ),
+                            SharedString::from(format!("vm-wave-{ix}")),
+                            if playing {
+                                VoiceState::Speaking
+                            } else {
+                                VoiceState::Idle
+                            },
+                        )
+                        .bar_count(28)
+                        .samples(samples)
+                        .live_animate(playing)
+                        .height(px(24.0)),
+                    ),
             )
             // A recording whose sender didn't say how long it is shows no length.
             .when(vm.duration_ms > 0, |d| {
@@ -1031,83 +1060,94 @@ pub fn render_message_row(
                             .flex_col()
                             .gap_1p5()
                             .children(poll.answers.iter().enumerate().map(|(aix, ans)| {
-                        let st_v = store.clone();
-                        let v_item = msg.item.clone();
-                        let ans_id = ans.id;
-                        let current_mine: Vec<u64> = poll
-                            .answers
-                            .iter()
-                            .filter(|a| a.mine)
-                            .map(|a| a.id)
-                            .collect();
-                        let multi = poll.multiselect;
-                        let finalized = poll.finalized;
-                        let pct = if total_votes > 0 {
-                            (ans.votes as f32 / total_votes as f32) * 100.0
-                        } else {
-                            0.0
-                        };
+                                let st_v = store.clone();
+                                let v_item = msg.item.clone();
+                                let ans_id = ans.id;
+                                let current_mine: Vec<u64> = poll
+                                    .answers
+                                    .iter()
+                                    .filter(|a| a.mine)
+                                    .map(|a| a.id)
+                                    .collect();
+                                let multi = poll.multiselect;
+                                let finalized = poll.finalized;
+                                let pct = if total_votes > 0 {
+                                    (ans.votes as f32 / total_votes as f32) * 100.0
+                                } else {
+                                    0.0
+                                };
 
-                        let is_mine = ans.mine;
-                        div()
-                            .id(SharedString::from(format!("poll-opt-{ix}-{aix}")))
-                            .relative()
-                            .w_full()
-                            .p_2()
-                            .rounded(p.scaled_radius(rems(0.375)))
-                            .border_1()
-                            .border_color(if is_mine { p.accent } else { p.line })
-                            .bg(if is_mine { p.accent_soft } else { p.sunken })
-                            .when(!finalized, |d| {
-                                d.on_mouse_down(MouseButton::Left, move |_, _, cx| {
-                                    let next = if multi {
-                                        let mut v = current_mine.clone();
-                                        if let Some(pos) = v.iter().position(|id| *id == ans_id) {
-                                            v.remove(pos);
-                                        } else {
-                                            v.push(ans_id);
-                                        }
-                                        v
-                                    } else if is_mine {
-                                        vec![]
-                                    } else {
-                                        vec![ans_id]
-                                    };
-                                    st_v.update(cx, |s, cx| {
-                                        s.dispatch(
-                                            Action::Vote {
-                                                item: v_item.clone(),
-                                                answers: next,
-                                            },
-                                            cx,
-                                        );
-                                    });
-                                })
-                            })
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap_2()
-                            .child(
+                                let is_mine = ans.mine;
                                 div()
+                                    .id(SharedString::from(format!("poll-opt-{ix}-{aix}")))
+                                    .relative()
+                                    .w_full()
+                                    .p_2()
+                                    .rounded(p.scaled_radius(rems(0.375)))
+                                    .border_1()
+                                    .border_color(if is_mine { p.accent } else { p.line })
+                                    .bg(if is_mine { p.accent_soft } else { p.sunken })
+                                    .when(!finalized, |d| {
+                                        d.on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                                            let next = if multi {
+                                                let mut v = current_mine.clone();
+                                                if let Some(pos) =
+                                                    v.iter().position(|id| *id == ans_id)
+                                                {
+                                                    v.remove(pos);
+                                                } else {
+                                                    v.push(ans_id);
+                                                }
+                                                v
+                                            } else if is_mine {
+                                                vec![]
+                                            } else {
+                                                vec![ans_id]
+                                            };
+                                            st_v.update(cx, |s, cx| {
+                                                s.dispatch(
+                                                    Action::Vote {
+                                                        item: v_item.clone(),
+                                                        answers: next,
+                                                    },
+                                                    cx,
+                                                );
+                                            });
+                                        })
+                                    })
                                     .flex()
                                     .items_center()
-                                    .gap_1p5()
-                                    .child(if ans.mine {
-                                        Icon::new(Lucide::Check).size(px(13.0)).color(p.accent)
-                                    } else {
-                                        Icon::new(Lucide::Square).size(px(13.0)).color(p.muted)
-                                    })
-                                    .child(div().text_xs().text_color(p.text).child(ans.text.clone())),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(11.0))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(p.muted)
-                                    .child(format!("{} ({:.0}%)", ans.votes, pct)),
-                            )
-                    })),
+                                    .justify_between()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap_1p5()
+                                            .child(if ans.mine {
+                                                Icon::new(Lucide::Check)
+                                                    .size(px(13.0))
+                                                    .color(p.accent)
+                                            } else {
+                                                Icon::new(Lucide::Square)
+                                                    .size(px(13.0))
+                                                    .color(p.muted)
+                                            })
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .text_color(p.text)
+                                                    .child(ans.text.clone()),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(11.0))
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(p.muted)
+                                            .child(format!("{} ({:.0}%)", ans.votes, pct)),
+                                    )
+                            })),
                     )
                     .when(poll.can_end && !poll.finalized, |c| {
                         c.footer(
@@ -1126,13 +1166,10 @@ pub fn render_message_row(
     });
 
     // Calendar event card
-    let event_el: Option<gpui::AnyElement> = msg
-        .event
-        .as_ref()
-        .map(|event| {
-            let sending = !matches!(msg.delivery, Delivery::Sent);
-            crate::ui::views::calendar::card(store, ix, event, sending, &p, cx)
-        });
+    let event_el: Option<gpui::AnyElement> = msg.event.as_ref().map(|event| {
+        let sending = !matches!(msg.delivery, Delivery::Sent);
+        crate::ui::views::calendar::card(store, ix, event, sending, &p, cx)
+    });
 
     // NIP-64 (`kind: 64`) Chess interactive card
     let chess_el: Option<gpui::AnyElement> = chess_payload.map(|chess| {
@@ -1211,9 +1248,12 @@ pub fn render_message_row(
                             .items_center()
                             .gap_2()
                             .child(
-                                ChessPieceIcon::new(chess_core::Color::White, chess_core::Piece::Knight)
-                                    .piece_style(PieceStyle::Sculpted)
-                                    .size(px(22.0)),
+                                ChessPieceIcon::new(
+                                    chess_core::Color::White,
+                                    chess_core::Piece::Knight,
+                                )
+                                .piece_style(PieceStyle::Sculpted)
+                                .size(px(22.0)),
                             )
                             .child(
                                 div()
@@ -1234,12 +1274,7 @@ pub fn render_message_row(
                             .child(Badge::new("NIP-64 · kind 64").variant(BadgeVariant::Secondary)),
                     ),
             )
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(p.muted)
-                    .child(status_line),
-            )
+            .child(div().text_xs().text_color(p.muted).child(status_line))
             .child(
                 div()
                     .w_full()
@@ -1247,34 +1282,40 @@ pub fn render_message_row(
                     .items_center()
                     .gap_1p5()
                     .child(
-                        Button::new(SharedString::from(format!("chess-card-open-{ix}")), "Open on Board")
-                            .size(ButtonSize::Xs)
-                            .variant(ButtonVariant::Default)
-                            .icon(Lucide::Play)
-                            .on_click(move |_, _, cx| {
-                                st_open.update(cx, |s, cx| {
-                                    if let Some(room) = s.app.state.selected.clone() {
-                                        s.open_chess_from_nip64(
-                                            room,
-                                            &chess_open,
-                                            &author_open,
-                                            own_open,
-                                            cx,
-                                        );
-                                    }
-                                });
-                            }),
+                        Button::new(
+                            SharedString::from(format!("chess-card-open-{ix}")),
+                            "Open on Board",
+                        )
+                        .size(ButtonSize::Xs)
+                        .variant(ButtonVariant::Default)
+                        .icon(Lucide::Play)
+                        .on_click(move |_, _, cx| {
+                            st_open.update(cx, |s, cx| {
+                                if let Some(room) = s.app.state.selected.clone() {
+                                    s.open_chess_from_nip64(
+                                        room,
+                                        &chess_open,
+                                        &author_open,
+                                        own_open,
+                                        cx,
+                                    );
+                                }
+                            });
+                        }),
                     )
                     .when(has_pgn, |d| {
                         let copy_pgn = pgn_for_copy.clone();
                         d.child(
-                            Button::new(SharedString::from(format!("chess-card-pgn-{ix}")), "Copy PGN")
-                                .size(ButtonSize::Xs)
-                                .variant(ButtonVariant::Ghost)
-                                .icon(Lucide::Copy)
-                                .on_click(move |_, _, cx| {
-                                    copy_with_toast("NIP-64 PGN", copy_pgn.clone(), cx);
-                                }),
+                            Button::new(
+                                SharedString::from(format!("chess-card-pgn-{ix}")),
+                                "Copy PGN",
+                            )
+                            .size(ButtonSize::Xs)
+                            .variant(ButtonVariant::Ghost)
+                            .icon(Lucide::Copy)
+                            .on_click(move |_, _, cx| {
+                                copy_with_toast("NIP-64 PGN", copy_pgn.clone(), cx);
+                            }),
                         )
                     }),
             )
@@ -1291,19 +1332,21 @@ pub fn render_message_row(
             let s = store.read(cx);
             for r in &msg.reactions {
                 let sc = r.key.trim().trim_start_matches(':').trim_end_matches(':');
-                let pic_opt = (!sc.is_empty()).then(|| {
-                    msg.inline_emojis
-                        .iter()
-                        .find(|(k, _)| k == sc)
-                        .map(|(_, pic)| pic)
-                        .or_else(|| {
-                            s.app
-                                .state
-                                .cordn
-                                .as_ref()
-                                .and_then(|snap| snap.custom_emoji_pictures.get(sc))
-                        })
-                }).flatten();
+                let pic_opt = (!sc.is_empty())
+                    .then(|| {
+                        msg.inline_emojis
+                            .iter()
+                            .find(|(k, _)| k == sc)
+                            .map(|(_, pic)| pic)
+                            .or_else(|| {
+                                s.app
+                                    .state
+                                    .cordn
+                                    .as_ref()
+                                    .and_then(|snap| snap.custom_emoji_pictures.get(sc))
+                            })
+                    })
+                    .flatten();
                 let ri = pic_opt.and_then(|pic| s.images.get_picture(pic));
                 resolved_reaction_imgs.push(ri);
             }
@@ -1419,7 +1462,8 @@ pub fn render_message_row(
                             .size(ButtonSize::Xs)
                             .variant(ButtonVariant::Secondary)
                             .on_click(move |_, _, cx| {
-                                st_retry.update(cx, |s, cx| s.dispatch(Action::Retry(it.clone()), cx));
+                                st_retry
+                                    .update(cx, |s, cx| s.dispatch(Action::Retry(it.clone()), cx));
                             }),
                     )
                     .into_any_element(),
@@ -1428,12 +1472,14 @@ pub fn render_message_row(
     };
 
     // Row highlight
-    let highlight_bg = if is_jumped || msg.mentions_me || msg.replies_to_me {
+    let highlight_bg = if is_selected {
+        p.accent.opacity(0.18)
+    } else if is_jumped || msg.mentions_me || msg.replies_to_me {
         p.accent_soft
     } else {
         gpui::transparent_black()
     };
-    let show_accent_bar = is_jumped || msg.mentions_me || msg.replies_to_me;
+    let show_accent_bar = is_selected || is_jumped || msg.mentions_me || msg.replies_to_me;
 
     // Floating hover toolbar (quick react, emoji, reply, edit, forward, more)
     let st_rx_up = store.clone();
@@ -1469,7 +1515,9 @@ pub fn render_message_row(
         .id(SharedString::from(format!("msg-actions-{ix}")))
         .flex()
         .invisible()
-        .group_hover(SharedString::from(format!("msg-grp-{ix}")), |st| st.visible())
+        .group_hover(SharedString::from(format!("msg-grp-{ix}")), |st| {
+            st.visible()
+        })
         .absolute()
         .top(px(-14.0))
         .right(px(16.0))
@@ -1611,20 +1659,23 @@ pub fn render_message_row(
                     .hover(move |st| st.bg(p.hover))
                     .child(
                         Icon::new(Lucide::MoreHorizontal)
-                            .size(px(if cfg!(target_os = "android") { 20.0 } else { 15.5 }))
+                            .size(px(if cfg!(target_os = "android") {
+                                20.0
+                            } else {
+                                15.5
+                            }))
                             .color(p.secondary),
                     ),
                 SharedString::from(format!("tip-act-more-{ix}")),
                 "More Actions",
             ));
         if msg.can_edit {
-            more_menu = more_menu.item(
-                DropdownMenuItem::new("Edit")
-                    .icon(Lucide::Pencil)
-                    .on_click(move |_, cx| {
+            more_menu =
+                more_menu.item(DropdownMenuItem::new("Edit").icon(Lucide::Pencil).on_click(
+                    move |_, cx| {
                         st_edit.update(cx, |s, cx| s.dispatch(Action::Edit(it_edit.clone()), cx));
-                    }),
-            );
+                    },
+                ));
         }
         if msg.can_forward {
             more_menu = more_menu.item(
@@ -1638,16 +1689,31 @@ pub fn render_message_row(
             );
         }
         if !msg.id.is_empty() {
+            let st_sel = store.clone();
+            let id_sel = msg.id.clone();
             more_menu = more_menu.item(
-                DropdownMenuItem::new("Info")
-                    .icon(Lucide::Info)
-                    .on_click(move |_, cx| {
-                        st_info.update(cx, |s, cx| {
-                            s.message_details = Some(it_info.clone());
-                            cx.notify();
-                        });
-                    }),
+                DropdownMenuItem::new(if is_selected {
+                    "Deselect Message"
+                } else {
+                    "Select Message"
+                })
+                .icon(if is_selected {
+                    Lucide::CheckSquare
+                } else {
+                    Lucide::Square
+                })
+                .on_click(move |_, cx| {
+                    st_sel.update(cx, |s, cx| s.toggle_select_message(id_sel.clone(), cx));
+                }),
             );
+            more_menu = more_menu.item(DropdownMenuItem::new("Info").icon(Lucide::Info).on_click(
+                move |_, cx| {
+                    st_info.update(cx, |s, cx| {
+                        s.message_details = Some(it_info.clone());
+                        cx.notify();
+                    });
+                },
+            ));
         }
         if !msg.body.is_empty() {
             let txt = msg.body.clone();
@@ -1666,16 +1732,22 @@ pub fn render_message_row(
                     .icon(Lucide::Download)
                     .on_click(move |_, cx| {
                         let item_cb = save_item.clone();
-                        save_file_async("Save Attachment", save_name.clone(), &st_save, cx, move |path, s, cx| {
-                            s.dispatch(
-                                Action::SaveAttachment {
-                                    item: item_cb,
-                                    index: aix,
-                                    path,
-                                },
-                                cx,
-                            );
-                        });
+                        save_file_async(
+                            "Save Attachment",
+                            save_name.clone(),
+                            &st_save,
+                            cx,
+                            move |path, s, cx| {
+                                s.dispatch(
+                                    Action::SaveAttachment {
+                                        item: item_cb,
+                                        index: aix,
+                                        path,
+                                    },
+                                    cx,
+                                );
+                            },
+                        );
                     }),
             );
         }
@@ -1694,7 +1766,9 @@ pub fn render_message_row(
                     Lucide::Pin
                 })
                 .on_click(move |_, cx| {
-                    st_pin.update(cx, |s, cx| s.dispatch(Action::PinMessage(it_pin.clone()), cx));
+                    st_pin.update(cx, |s, cx| {
+                        s.dispatch(Action::PinMessage(it_pin.clone()), cx)
+                    });
                 }),
             );
         }
@@ -1757,10 +1831,7 @@ pub fn render_message_row(
                     ))
             })
             .into_any_element(),
-        MessageDensity::Cozy => div()
-            .w(px(40.0))
-            .flex_shrink_0()
-            .into_any_element(),
+        MessageDensity::Cozy => div().w(px(40.0)).flex_shrink_0().into_any_element(),
     };
 
     let author_header: Option<gpui::AnyElement> = if show_header || compact_flag {
@@ -1792,11 +1863,38 @@ pub fn render_message_row(
                         })
                         .child(msg.author.clone()),
                 )
+                .when(msg.bot, |d| {
+                    d.child(
+                        div()
+                            .px_1p5()
+                            .py_0p5()
+                            .rounded(px(3.0))
+                            .bg(p.accent_soft)
+                            .text_color(p.accent)
+                            .text_size(px(10.0))
+                            .font_weight(FontWeight::BOLD)
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .child(Icon::new(Lucide::Bot).size(px(10.0)).color(p.accent))
+                            .child("BOT"),
+                    )
+                })
                 .when(!compact_flag, |d| {
-                    d.child(div().text_size(px(11.0)).text_color(p.faint).child(msg.time.clone()))
+                    d.child(
+                        div()
+                            .text_size(px(11.0))
+                            .text_color(p.faint)
+                            .child(msg.time.clone()),
+                    )
                 })
                 .when(msg.forwarded, |d| {
-                    d.child(div().text_size(px(10.5)).text_color(p.muted).child("Forwarded"))
+                    d.child(
+                        div()
+                            .text_size(px(10.5))
+                            .text_color(p.muted)
+                            .child("Forwarded"),
+                    )
                 })
                 .when(msg.pinned, |d| {
                     d.child(Icon::new(Lucide::Pin).size(px(11.0)).color(p.accent))
@@ -1925,11 +2023,9 @@ pub fn render_message_row(
     if msg.can_reply {
         let st = store.clone();
         let it = msg.item.clone();
-        ctx_menu = ctx_menu.item(
-            DropdownMenuItem::new("Reply")
-                .icon(Lucide::Reply)
-                .on_click(move |_, cx| st.update(cx, |s, cx| s.dispatch(Action::Reply(it.clone()), cx))),
-        );
+        ctx_menu = ctx_menu.item(DropdownMenuItem::new("Reply").icon(Lucide::Reply).on_click(
+            move |_, cx| st.update(cx, |s, cx| s.dispatch(Action::Reply(it.clone()), cx)),
+        ));
     }
     if msg.can_edit {
         let st = store.clone();
@@ -1937,7 +2033,9 @@ pub fn render_message_row(
         ctx_menu = ctx_menu.item(
             DropdownMenuItem::new("Edit Message")
                 .icon(Lucide::Pencil)
-                .on_click(move |_, cx| st.update(cx, |s, cx| s.dispatch(Action::Edit(it.clone()), cx))),
+                .on_click(move |_, cx| {
+                    st.update(cx, |s, cx| s.dispatch(Action::Edit(it.clone()), cx))
+                }),
         );
     }
     if msg.can_react {
@@ -1957,10 +2055,18 @@ pub fn render_message_row(
     if msg.can_pin {
         let st = store.clone();
         let it = msg.item.clone();
-        let label = if msg.pinned { "Unpin Message" } else { "Pin Message" };
+        let label = if msg.pinned {
+            "Unpin Message"
+        } else {
+            "Pin Message"
+        };
         ctx_menu = ctx_menu.item(
             DropdownMenuItem::new(label)
-                .icon(if msg.pinned { Lucide::PinOff } else { Lucide::Pin })
+                .icon(if msg.pinned {
+                    Lucide::PinOff
+                } else {
+                    Lucide::Pin
+                })
                 .on_click(move |_, cx| {
                     st.update(cx, |s, cx| s.dispatch(Action::PinMessage(it.clone()), cx));
                 }),
@@ -1985,6 +2091,25 @@ pub fn render_message_row(
                 .on_click(move |_, cx| copy_with_toast("message text", txt.clone(), cx)),
         );
     }
+    if !msg.id.is_empty() {
+        let st = store.clone();
+        let id_sel = msg.id.clone();
+        ctx_menu = ctx_menu.item(
+            DropdownMenuItem::new(if is_selected {
+                "Deselect Message"
+            } else {
+                "Select Message"
+            })
+            .icon(if is_selected {
+                Lucide::CheckSquare
+            } else {
+                Lucide::Square
+            })
+            .on_click(move |_, cx| {
+                st.update(cx, |s, cx| s.toggle_select_message(id_sel.clone(), cx));
+            }),
+        );
+    }
     {
         let st = store.clone();
         let it = msg.item.clone();
@@ -2004,7 +2129,9 @@ pub fn render_message_row(
                 .icon(Lucide::Trash2)
                 .destructive(true)
                 .on_click(move |_, cx| {
-                    st.update(cx, |s, cx| s.dispatch(Action::RequestDelete(it.clone()), cx));
+                    st.update(cx, |s, cx| {
+                        s.dispatch(Action::RequestDelete(it.clone()), cx)
+                    });
                 }),
         );
     }
@@ -2052,7 +2179,11 @@ pub(crate) fn render_video_controls_bar(
         None => pos_ms,
     };
     let time_label = match duration_ms {
-        Some(dur) => format!("{} / {}", format_video_time(shown_ms), format_video_time(dur)),
+        Some(dur) => format!(
+            "{} / {}",
+            format_video_time(shown_ms),
+            format_video_time(dur)
+        ),
         None => format_video_time(shown_ms),
     };
 
@@ -2065,21 +2196,24 @@ pub(crate) fn render_video_controls_bar(
 
     let slider_el = duration_ms.filter(|&d| d > 0).map(|dur| {
         let st_seek = store.clone();
-        Slider::new(SharedString::from(format!("{id_prefix}-seek")), shown_ms as f32)
-            .min(0.0)
-            .max(dur as f32)
-            .step(100.0)
-            .height(px(14.0))
-            .accent_color(p.accent)
-            .track_color(gpui::white().opacity(0.28))
-            .thumb_fill(gpui::white())
-            .on_change(move |val, _, cx| {
-                let target_ms = val.round().max(0.0) as u64;
-                st_seek.update(cx, |s, cx| {
-                    s.images.set_feed_frame_time("message-video", target_ms);
-                    s.dispatch(Action::Video(chat::VideoCommand::Seek(target_ms)), cx);
-                });
-            })
+        Slider::new(
+            SharedString::from(format!("{id_prefix}-seek")),
+            shown_ms as f32,
+        )
+        .min(0.0)
+        .max(dur as f32)
+        .step(100.0)
+        .height(px(14.0))
+        .accent_color(p.accent)
+        .track_color(gpui::white().opacity(0.28))
+        .thumb_fill(gpui::white())
+        .on_change(move |val, _, cx| {
+            let target_ms = val.round().max(0.0) as u64;
+            st_seek.update(cx, |s, cx| {
+                s.images.set_feed_frame_time("message-video", target_ms);
+                s.dispatch(Action::Video(chat::VideoCommand::Seek(target_ms)), cx);
+            });
+        })
     });
 
     div()
@@ -2271,7 +2405,10 @@ pub(crate) fn format_reaction_tooltip(emoji: &str, count: usize, authors: &[Stri
     let clean_emoji = emoji.trim();
     let display_emoji = if clean_emoji.starts_with(':') && clean_emoji.ends_with(':') {
         clean_emoji.to_owned()
-    } else if clean_emoji.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
+    } else if clean_emoji
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    {
         format!(":{clean_emoji}:")
     } else {
         clean_emoji.to_owned()
@@ -2286,9 +2423,15 @@ pub(crate) fn format_reaction_tooltip(emoji: &str, count: usize, authors: &[Stri
     } else if authors.len() == 1 && count <= 1 {
         format!("{} reacted with {display_emoji}", authors[0])
     } else if authors.len() == 2 && count <= 2 {
-        format!("{} and {} reacted with {display_emoji}", authors[0], authors[1])
+        format!(
+            "{} and {} reacted with {display_emoji}",
+            authors[0], authors[1]
+        )
     } else if authors.len() == 3 && count <= 3 {
-        format!("{}, {}, and {} reacted with {display_emoji}", authors[0], authors[1], authors[2])
+        format!(
+            "{}, {}, and {} reacted with {display_emoji}",
+            authors[0], authors[1], authors[2]
+        )
     } else {
         let remaining = count.saturating_sub(3).max(authors.len().saturating_sub(3));
         let others = if remaining == 1 {
@@ -2354,7 +2497,11 @@ mod tests {
 
         // 4+ authors
         assert_eq!(
-            format_reaction_tooltip("❤️", 4, &["You".into(), "Alice".into(), "Bob".into(), "Charlie".into()]),
+            format_reaction_tooltip(
+                "❤️",
+                4,
+                &["You".into(), "Alice".into(), "Bob".into(), "Charlie".into()]
+            ),
             "You, Alice, Bob, and 1 other reacted with ❤️"
         );
         assert_eq!(

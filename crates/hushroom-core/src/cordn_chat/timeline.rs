@@ -108,7 +108,8 @@ impl Cordn {
     /// The open room's window as it opens: its newest messages, and back
     /// to its first unread one when that is further.
     pub(super) fn open_window_for(&self, gid: &str, last_read_cursor: i64) -> TimelineWindow {
-        let unread = self.runtime
+        let unread = self
+            .runtime
             .store_messages_after_cursor_count(gid, last_read_cursor)
             .unwrap_or(0);
         if unread + AROUND_MARGIN > MOST_OPENING_WINDOW {
@@ -126,7 +127,8 @@ impl Cordn {
     fn open_window_messages(&mut self, gid: &str) -> Vec<MessageRecord> {
         match self.open_window.clone() {
             TimelineWindow::Page { offset, limit } => {
-                let mut msgs = self.runtime
+                let mut msgs = self
+                    .runtime
                     .store_message_page(gid, offset, limit + 1)
                     .unwrap_or_default();
                 if msgs.len() > limit {
@@ -213,7 +215,9 @@ impl Cordn {
             TimelineWindow::Latest(limit) => *limit,
             TimelineWindow::Page { .. } => 0,
         };
-        if let Some(needed) = since(event_id) && needed > shown {
+        if let Some(needed) = since(event_id)
+            && needed > shown
+        {
             self.open_window = TimelineWindow::Latest(needed + AROUND_MARGIN);
         }
     }
@@ -224,7 +228,9 @@ impl Cordn {
             .into_iter()
             .map(Arc::new)
             .collect();
-        if self.visible_items.is_none() && let Some(item) = &self.open_unread_hint {
+        if self.visible_items.is_none()
+            && let Some(item) = &self.open_unread_hint
+        {
             let _ = events.send(Event::FirstUnread {
                 room: room.to_owned(),
                 item: item.clone(),
@@ -890,8 +896,7 @@ impl Cordn {
                             }
                             let media = linked_reference(&shown);
                             let cache_key = format!("linked:{}", shown.url);
-                            let known_dimensions =
-                                self.preview_dimensions.get(&cache_key).copied();
+                            let known_dimensions = self.preview_dimensions.get(&cache_key).copied();
                             let looked = self.previews.peek(&cache_key).cloned();
                             if looked.is_some() {
                                 row_present_keys.push(cache_key.clone());
@@ -928,6 +933,14 @@ impl Cordn {
             let formatted =
                 crate::application::compose::has_markdown(&body) || !inline_emojis.is_empty();
 
+            let is_bot = profiles.get(&m.sender).is_some_and(|p| {
+                p.details.bot
+                    || p.details.name.as_deref().is_some_and(|n| {
+                        let lower = n.to_lowercase();
+                        lower.ends_with("(bot)") || lower.ends_with("[bot]") || lower == "bot"
+                    })
+            });
+
             let row_item = item_id(&m.event_id);
             timeline.push(ChatMessage {
                 id: row_item.clone(),
@@ -937,6 +950,7 @@ impl Cordn {
                 avatar,
                 body,
                 formatted,
+                bot: is_bot,
                 time: crate::clock::time(timestamp),
                 timestamp,
                 own,
@@ -981,7 +995,11 @@ impl Cordn {
                 .filter(|_| group_info.unread_count > 0)
                 .and_then(|start| {
                     timeline[start..].iter().find(|row| {
-                        !row.own && row.notice.as_ref().is_none_or(|n| n.kind != NoticeKind::SyncIssue)
+                        !row.own
+                            && row
+                                .notice
+                                .as_ref()
+                                .is_none_or(|n| n.kind != NoticeKind::SyncIssue)
                     })
                 })
                 .map(|row| row.item.clone());
