@@ -16,7 +16,8 @@ pub(crate) mod wipe;
 
 pub use codecs::{
     CordnGroup, GeneratedKeyPackage, KeyPackageInfo, ProcessOutcome, WelcomePreview,
-    cordn_known_extensions, generate_cordn_key_package, inspect_key_package,
+    cordn_known_extensions, generate_cordn_key_package, generate_cordn_key_package_with_proof,
+    inspect_key_package,
 };
 pub use extensions::GroupMetadata;
 pub use group::{GroupError, MlsGroup};

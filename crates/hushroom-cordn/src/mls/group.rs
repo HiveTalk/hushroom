@@ -23,7 +23,7 @@ use crate::mls::tree_math;
 use crate::mls::treekem::{self, PathSecrets, PathStep};
 use crate::mls::wipe;
 use crate::nostr::relay::now_unix_secs;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use thiserror::Error;
 
 const RETAIN_EPOCHS: usize = 5;
@@ -218,6 +218,55 @@ impl MlsGroup {
             .and_then(|l| l.credential.identity_hex())
     }
 
+    /// Checks whether the leaf at `leaf_index` carries a valid account identity proof (`0x8009`).
+    pub fn is_leaf_confirmed(&self, leaf_index: u32) -> bool {
+        self.tree
+            .get_leaf(leaf_index as usize)
+            .is_some_and(crate::mls::extensions::verify_leaf_account_identity_proof)
+    }
+
+    /// Returns true if the account has at least one leaf in the current ratchet tree
+    /// and EVERY current tree leaf for that account is confirmed with a valid `0x8009` proof.
+    pub fn is_account_confirmed(&self, account_hex: &str) -> bool {
+        let target = account_hex.trim().to_ascii_lowercase();
+        let mut found = false;
+        for i in 0..self.tree.leaf_count {
+            if let Some(leaf) = self.tree.get_leaf(i)
+                && let Some(leaf_acc) = leaf.credential.identity_hex()
+                && leaf_acc == target
+            {
+                found = true;
+                if !crate::mls::extensions::verify_leaf_account_identity_proof(leaf) {
+                    return false;
+                }
+            }
+        }
+        found
+    }
+
+    /// Returns the set of all confirmed account hex strings in the current ratchet tree.
+    pub fn confirmed_accounts(&self) -> HashSet<String> {
+        let mut by_account: HashMap<String, Vec<&LeafNode>> = HashMap::new();
+        for i in 0..self.tree.leaf_count {
+            if let Some(leaf) = self.tree.get_leaf(i)
+                && let Some(leaf_acc) = leaf.credential.identity_hex()
+            {
+                by_account.entry(leaf_acc).or_default().push(leaf);
+            }
+        }
+        let mut confirmed = HashSet::new();
+        for (acc, leaves) in by_account {
+            if !leaves.is_empty()
+                && leaves
+                    .iter()
+                    .all(|l| crate::mls::extensions::verify_leaf_account_identity_proof(l))
+            {
+                confirmed.insert(acc);
+            }
+        }
+        confirmed
+    }
+
     pub fn exporter_secret(
         &self,
         label: &str,
@@ -247,8 +296,42 @@ impl MlsGroup {
         capabilities: Capabilities,
         known_extension_types: HashSet<u16>,
     ) -> Result<Self, GroupError> {
+        Self::create_with_proof(
+            identity,
+            group_id,
+            initial_extensions,
+            capabilities,
+            known_extension_types,
+            None,
+        )
+    }
+
+    pub fn create_with_proof(
+        identity: Vec<u8>,
+        group_id: Vec<u8>,
+        initial_extensions: Vec<Extension>,
+        capabilities: Capabilities,
+        known_extension_types: HashSet<u16>,
+        nostr_keys: Option<&crate::nostr::keys::NostrKeys>,
+    ) -> Result<Self, GroupError> {
         let mut sig_kp = crypto::ed25519_generate();
         let mut enc_kp = crypto::x25519_generate();
+        let leaf_extensions = if let Some(keys) = nostr_keys {
+            let sig_pub32: &[u8; 32] = sig_kp
+                .public_key
+                .as_slice()
+                .try_into()
+                .map_err(|_| GroupError::Invalid("invalid ed25519 public key length".into()))?;
+            let proof = crate::mls::extensions::create_account_identity_proof(
+                keys,
+                sig_pub32,
+                now_unix_secs() as u64,
+            )
+            .map_err(GroupError::Invalid)?;
+            crate::mls::extensions::build_leaf_app_data_dictionary_with_proof(&[], &proof)
+        } else {
+            Vec::new()
+        };
         let leaf_node = build_leaf_node(
             std::mem::take(&mut enc_kp.public_key),
             std::mem::take(&mut sig_kp.public_key),
@@ -259,7 +342,7 @@ impl MlsGroup {
             None,
             None,
             capabilities,
-            Vec::new(),
+            leaf_extensions,
             None,
         )?;
         let mut tree = RatchetTree::new(1);
@@ -305,9 +388,42 @@ impl MlsGroup {
         key_package_extensions: Vec<Extension>,
         lifetime: Option<Lifetime>,
     ) -> Result<KeyPackageBundle, GroupError> {
+        Self::generate_key_package_with_proof(
+            identity,
+            capabilities,
+            key_package_extensions,
+            lifetime,
+            None,
+        )
+    }
+
+    pub fn generate_key_package_with_proof(
+        identity: Vec<u8>,
+        capabilities: Capabilities,
+        key_package_extensions: Vec<Extension>,
+        lifetime: Option<Lifetime>,
+        nostr_keys: Option<&crate::nostr::keys::NostrKeys>,
+    ) -> Result<KeyPackageBundle, GroupError> {
         let mut init_kp = crypto::x25519_generate();
         let mut enc_kp = crypto::x25519_generate();
         let mut sig_kp = crypto::ed25519_generate();
+
+        let leaf_extensions = if let Some(keys) = nostr_keys {
+            let sig_pub32: &[u8; 32] = sig_kp
+                .public_key
+                .as_slice()
+                .try_into()
+                .map_err(|_| GroupError::Invalid("invalid ed25519 public key length".into()))?;
+            let proof = crate::mls::extensions::create_account_identity_proof(
+                keys,
+                sig_pub32,
+                now_unix_secs() as u64,
+            )
+            .map_err(GroupError::Invalid)?;
+            crate::mls::extensions::build_leaf_app_data_dictionary_with_proof(&[], &proof)
+        } else {
+            Vec::new()
+        };
 
         let leaf_node = build_leaf_node(
             std::mem::take(&mut enc_kp.public_key),
@@ -319,7 +435,7 @@ impl MlsGroup {
             None,
             None,
             capabilities,
-            Vec::new(),
+            leaf_extensions,
             lifetime,
         )?;
         let mut kp = MlsKeyPackage {
@@ -1586,6 +1702,32 @@ impl MlsGroup {
             ));
         }
 
+        // Cordn spec §2.3 / RFC 9420 §12.4.2: Credential continuity.
+        // The credential of a leaf does not change while that leaf is in the group.
+        // Check both Update proposals and UpdatePath against the pre-commit ratchet tree.
+        for pending in &resolved {
+            if let Proposal::Update { leaf_node } = &pending.proposal {
+                let current_leaf = self
+                    .tree
+                    .get_leaf(pending.sender_leaf_index as usize)
+                    .ok_or_else(|| {
+                        GroupError::Invalid("Update proposal target leaf is blank".into())
+                    })?;
+                if leaf_node.credential != current_leaf.credential {
+                    return Err(GroupError::Invalid(
+                        "Update proposal cannot change leaf credential".into(),
+                    ));
+                }
+            }
+        }
+        if let Some(up) = &commit.update_path
+            && up.leaf_node.credential != sender_leaf_ref.credential
+        {
+            return Err(GroupError::Invalid(
+                "UpdatePath cannot change leaf credential".into(),
+            ));
+        }
+
         let summaries: Vec<ProposalSummary> = resolved
             .iter()
             .map(|p| summarize_proposal(&p.proposal, &self.tree))
@@ -1779,6 +1921,15 @@ impl MlsGroup {
                 self.tree.remove_leaf(sender_leaf as usize);
             }
             Proposal::Update { leaf_node } => {
+                let current_leaf = self
+                    .tree
+                    .get_leaf(sender_leaf as usize)
+                    .ok_or_else(|| GroupError::Invalid("Update target leaf is blank".into()))?;
+                if current_leaf.credential != leaf_node.credential {
+                    return Err(GroupError::Invalid(
+                        "Update proposal cannot change leaf credential".into(),
+                    ));
+                }
                 if !leaf_node
                     .verify_signature(Some(&self.group_context.group_id), Some(sender_leaf))
                 {

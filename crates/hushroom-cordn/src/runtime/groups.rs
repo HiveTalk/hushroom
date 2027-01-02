@@ -780,20 +780,23 @@ impl AccountRuntime {
                 "Only group admins can remove members".into(),
             ));
         }
-        let leaf_idx = group
+        let leaves: Vec<u32> = group
             .members()
             .into_iter()
-            .find(|(_, pk)| pk.eq_ignore_ascii_case(&target_pk))
+            .filter(|(_, pk)| pk.eq_ignore_ascii_case(&target_pk))
             .map(|(leaf, _)| leaf)
-            .ok_or_else(|| {
-                RuntimeError::Invalid("That user is not a member of this group".into())
-            })?;
+            .collect();
+        if leaves.is_empty() {
+            return Err(RuntimeError::Invalid(
+                "That user is not a member of this group".into(),
+            ));
+        }
 
         let pre_key = group
             .exporter_group_payload()
             .map_err(|e| RuntimeError::Mls(e.to_string()))?;
         let commit_res = group
-            .commit_remove_member(leaf_idx)
+            .commit_remove_members(&leaves)
             .map_err(|e| RuntimeError::Mls(e.to_string()))?;
         let sealed_commit = SealedPayload::seal(&pre_key, &commit_res.framed_commit_bytes)
             .map_err(|e| RuntimeError::Mls(e.to_string()))?;
