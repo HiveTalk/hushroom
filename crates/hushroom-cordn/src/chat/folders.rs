@@ -91,6 +91,9 @@ const ADMIT_KEY: &str = "admit";
 /// `"greet_text": [string, at, by]`.
 const GREET_KEY: &str = "greet";
 const GREET_TEXT_KEY: &str = "greet_text";
+/// The key of a chat's pinned state in its entry's extra fields:
+/// `"pin": [bool, at, by]`.
+pub const PIN_KEY: &str = "pin";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChatEntry {
@@ -259,6 +262,7 @@ impl FolderDoc {
                     .max(c.own_admit_stamp().map_or(0, |s| s.at))
                     .max(c.own_greet_stamp().map_or(0, |s| s.at))
                     .max(c.own_greet_text_stamp().map_or(0, |s| s.at))
+                    .max(c.pin_stamp().map_or(0, |s| s.at))
             })
             .max()
             .unwrap_or(0);
@@ -399,6 +403,51 @@ impl FolderDoc {
             }
         }
         next
+    }
+
+    /// Sets whether a chat is pinned to the top of the conversation list.
+    /// It goes in the chat's entry as `"pin": [bool, at, by]` so merging
+    /// paired devices keeps the newer choice.
+    pub fn set_pin_chat(&self, gid: &str, pinned: bool, now_seconds: i64, by: &str) -> Self {
+        let s = self.next_stamp(now_seconds, by);
+        let value = json!([pinned, s.at, s.by]);
+        let mut next = self.clone();
+        if let Some(existing) = next.chats.iter_mut().find(|c| c.gid == gid) {
+            existing.extra.insert(PIN_KEY.to_string(), value);
+        } else {
+            let mut extra = BTreeMap::new();
+            extra.insert(PIN_KEY.to_string(), value);
+            next.chats.push(ChatEntry {
+                gid: gid.to_string(),
+                folder_id: Lww {
+                    value: None,
+                    stamp: Stamp::zero(),
+                },
+                mute_until: Lww {
+                    value: MUTE_NONE,
+                    stamp: Stamp::zero(),
+                },
+                extra,
+            });
+        }
+        next
+    }
+
+    /// Whether a chat is pinned.
+    pub fn is_pinned(&self, gid: &str) -> bool {
+        self.chats
+            .iter()
+            .find(|c| c.gid == gid)
+            .is_some_and(ChatEntry::is_pinned)
+    }
+
+    /// All gids currently pinned, in entry order.
+    pub fn pinned_chats(&self) -> Vec<String> {
+        self.chats
+            .iter()
+            .filter(|c| c.is_pinned())
+            .map(|c| c.gid.clone())
+            .collect()
     }
 
     /// Sets whether one chat admits join requests by itself, apart from its
@@ -1022,6 +1071,20 @@ impl ChatEntry {
     fn own_greet_text_stamp(&self) -> Option<Stamp> {
         stamp_at(self.extra.get(GREET_TEXT_KEY)?.as_array()?, 1)
     }
+
+    /// Whether this chat is pinned to the top.
+    pub fn is_pinned(&self) -> bool {
+        match self.extra.get(PIN_KEY) {
+            Some(Value::Bool(b)) => *b,
+            Some(Value::Array(arr)) => arr.first().and_then(Value::as_bool).unwrap_or(false),
+            _ => false,
+        }
+    }
+
+    /// When the pin state was set.
+    pub fn pin_stamp(&self) -> Option<Stamp> {
+        stamp_at(self.extra.get(PIN_KEY)?.as_array()?, 1)
+    }
 }
 
 #[cfg(test)]
@@ -1149,6 +1212,33 @@ mod tests {
         let laptop = base.set_greet_chat("g1", false, 200, "laptop");
         assert!(!FolderDoc::merge(&phone, &laptop).greet_of("g1"));
         assert!(!FolderDoc::merge(&laptop, &phone).greet_of("g1"));
+    }
+
+    #[test]
+    fn pinned_chats_survive_encode_and_lww_merge() {
+        let base = FolderDoc::default().set_pin_chat("g1", true, 100, "laptop");
+        assert!(base.is_pinned("g1"));
+        assert_eq!(base.pinned_chats(), vec!["g1".to_string()]);
+
+        let encoded = base.encode();
+        let decoded = FolderDoc::decode(&encoded);
+        assert!(decoded.is_pinned("g1"));
+
+        // Phone unpins it later
+        let phone = decoded.set_pin_chat("g1", false, 200, "phone");
+        assert!(!phone.is_pinned("g1"));
+
+        // Merging phone (newer) and base (older) keeps unpinned on both
+        let merged1 = FolderDoc::merge(&base, &phone);
+        assert!(!merged1.is_pinned("g1"));
+        let merged2 = FolderDoc::merge(&phone, &base);
+        assert!(!merged2.is_pinned("g1"));
+
+        // Laptop pins another chat g2 even later
+        let laptop = merged1.set_pin_chat("g2", true, 300, "laptop");
+        assert!(laptop.is_pinned("g2"));
+        assert!(!laptop.is_pinned("g1"));
+        assert_eq!(laptop.pinned_chats(), vec!["g2".to_string()]);
     }
 
     #[test]

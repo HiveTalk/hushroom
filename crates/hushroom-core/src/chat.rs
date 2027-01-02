@@ -3441,6 +3441,7 @@ fn cordn_command_name(command: &CordnCommand) -> &'static str {
         CordnCommand::SetAutoApprove { .. } => "SetAutoApprove",
         CordnCommand::SetGreet { .. } => "SetGreet",
         CordnCommand::SetGreetText { .. } => "SetGreetText",
+        CordnCommand::PinChat { .. } => "PinChat",
         CordnCommand::PollInbox => "PollInbox",
         CordnCommand::DismissAnsweredJoinRequests => "DismissAnsweredJoinRequests",
         CordnCommand::Pins { .. } => "Pins",

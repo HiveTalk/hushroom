@@ -2100,7 +2100,7 @@ impl Application {
                 vec![]
             }
             Action::SearchPeople(query) => {
-                if query.trim().len() < 2 {
+                if query.trim().is_empty() {
                     self.state.people_search = None;
                     vec![]
                 } else {
@@ -2613,6 +2613,16 @@ impl Application {
                     effects.push(Effect::Backend(Command::Cordn(
                         chat::CordnCommand::FetchPictures { urls: vec![url] },
                     )));
+                }
+                for chat in &snapshot.folders.chats {
+                    let rid = crate::cordn_chat::room_id(&chat.gid);
+                    if chat.is_pinned() {
+                        if !self.state.pinned.contains(&rid) {
+                            self.state.pinned.push(rid);
+                        }
+                    } else if chat.pin_stamp().is_some() {
+                        self.state.pinned.retain(|id| *id != rid);
+                    }
                 }
                 self.state.cordn = Some(Arc::new(snapshot));
                 self.refresh_profile_card();

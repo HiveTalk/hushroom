@@ -3663,6 +3663,46 @@ fn switching_to_a_locked_account_fails_cleanly_and_allows_resuming_another() {
 }
 
 #[test]
+fn cordn_pin_chat_emits_command_and_syncs_via_snapshot() {
+    let mut app = connected();
+    let gid = "11223344556677889900aabbccddeeff11223344556677889900aabbccddeeff";
+    let room_id = cordn_chat::room_id(gid);
+    app.apply(Event::Rooms(RoomIndex {
+        rooms: vec![preview_room(&room_id, "Pinned Chat", false, 1)],
+        servers: Vec::new(),
+    }));
+
+    // Pinning emits CordnCommand::PinChat
+    let effects = app.dispatch(Action::Pin {
+        room: room_id.clone(),
+        pinned: true,
+    });
+    assert!(matches!(
+        effects.as_slice(),
+        [Effect::Backend(Command::Cordn(CordnCommand::PinChat { room, pinned: true }))] if *room == room_id
+    ));
+    assert!(app.state.pinned.contains(&room_id));
+
+    // Receiving snapshot with a pinned chat keeps it in app.state.pinned
+    let mut folders = hushroom_cordn::chat::folders::FolderDoc::default();
+    folders = folders.set_pin_chat(gid, true, 100, "d1");
+    app.apply(Event::Cordn(chat::CordnSnapshot {
+        folders,
+        ..Default::default()
+    }));
+    assert!(app.state.pinned.contains(&room_id));
+
+    // Remote snapshot with unpinned chat removes it from app.state.pinned
+    let mut folders2 = hushroom_cordn::chat::folders::FolderDoc::default();
+    folders2 = folders2.set_pin_chat(gid, false, 200, "d2");
+    app.apply(Event::Cordn(chat::CordnSnapshot {
+        folders: folders2,
+        ..Default::default()
+    }));
+    assert!(!app.state.pinned.contains(&room_id));
+}
+
+#[test]
 fn existing_account_dir_resolves_legacy_and_migrated_locations() {
     let (dir, public_key) = data_folder_of_an_earlier_release();
     let root = dir.path();

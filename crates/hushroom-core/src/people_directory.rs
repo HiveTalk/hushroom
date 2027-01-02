@@ -156,7 +156,10 @@ pub fn view<'a>(
 ) -> Vec<&'a DirectoryPerson> {
     let mut shown: Vec<&DirectoryPerson> = people
         .iter()
-        .filter(|p| !leave_out.contains(&p.contact.id))
+        .filter(|p| {
+            let id = p.contact.id.to_ascii_lowercase();
+            !leave_out.contains(&p.contact.id) && !leave_out.contains(&id)
+        })
         .filter(|p| p.matches(options.query))
         .filter(|p| {
             if options.known_only {
@@ -185,7 +188,17 @@ pub fn view<'a>(
             }
         })
     });
-    shown
+    // Strictly one row per person by public key, keeping the highest-ranked
+    // (and newest for ready rows) entry.
+    let mut seen = HashSet::new();
+    let mut deduped: Vec<&DirectoryPerson> = Vec::with_capacity(shown.len());
+    for p in shown {
+        let key = p.contact.id.to_ascii_lowercase();
+        if seen.insert(key) {
+            deduped.push(p);
+        }
+    }
+    deduped
 }
 
 /// The people in what `view` would show who have not been asked about.
@@ -194,10 +207,12 @@ pub fn to_check(
     options: ViewOptions<'_>,
     leave_out: &HashSet<String>,
 ) -> Vec<String> {
+    let mut seen = HashSet::new();
     view(people, options, leave_out)
         .into_iter()
         .filter(|p| p.reach == Reach::Unchecked)
         .map(|p| p.contact.id.clone())
+        .filter(|id| seen.insert(id.to_ascii_lowercase()))
         .collect()
 }
 
@@ -268,7 +283,7 @@ impl Directory {
                     match self
                         .people
                         .iter_mut()
-                        .find(|p| p.contact.id == person.contact.id)
+                        .find(|p| p.contact.id.eq_ignore_ascii_case(&person.contact.id))
                     {
                         Some(row) => {
                             let known = row.known;
@@ -296,12 +311,10 @@ impl Directory {
                     Reach::Unanswered
                 };
                 for pk in asked {
-                    self.asked.insert(pk.clone());
-                    if let Some(row) = self
-                        .people
-                        .iter_mut()
-                        .find(|p| p.contact.id == pk && p.reach == Reach::Unchecked)
-                    {
+                    self.asked.insert(pk.to_ascii_lowercase());
+                    if let Some(row) = self.people.iter_mut().find(|p| {
+                        p.contact.id.eq_ignore_ascii_case(&pk) && p.reach == Reach::Unchecked
+                    }) {
                         row.reach = reach;
                     }
                 }
@@ -315,7 +328,11 @@ impl Directory {
                 contacts, naming, ..
             } => {
                 for contact in contacts {
-                    if let Some(row) = self.people.iter_mut().find(|p| p.contact.id == contact.id) {
+                    if let Some(row) = self
+                        .people
+                        .iter_mut()
+                        .find(|p| p.contact.id.eq_ignore_ascii_case(&contact.id))
+                    {
                         row.contact = contact;
                         row.named = true;
                     }
@@ -330,7 +347,11 @@ impl Directory {
     /// Adds someone typed in by key who is not in the directory, to be
     /// asked about. `contact.id` is their lowercase hex key.
     pub fn add_unchecked(&mut self, contact: Contact, named: bool, known: bool) {
-        if let Some(row) = self.people.iter_mut().find(|p| p.contact.id == contact.id) {
+        if let Some(row) = self
+            .people
+            .iter_mut()
+            .find(|p| p.contact.id.eq_ignore_ascii_case(&contact.id))
+        {
             row.pasted = true;
             // A look that knows them better — a name where the row held
             // the key's short form — fills the row in.
@@ -360,7 +381,7 @@ impl Directory {
     pub fn begin_check(&mut self, people: Vec<String>) -> Vec<String> {
         people
             .into_iter()
-            .filter(|pk| self.asked.insert(pk.clone()))
+            .filter(|pk| self.asked.insert(pk.to_ascii_lowercase()))
             .collect()
     }
 }
@@ -624,5 +645,17 @@ mod tests {
         assert!(erin.named);
         assert_eq!(erin.contact.name, "Erin");
         assert!(!dir.naming);
+    }
+
+    #[test]
+    fn deduplicates_multiple_rows_for_same_person() {
+        let mut p1 = person("Alice Liddell", "ab12cd", &["c1"], 10, false);
+        let mut p2 = person("Alice (other package)", "AB12CD", &["c2"], 20, false);
+        p1.at = 10;
+        p2.at = 30; // newer package
+        let all = vec![p1, p2];
+        let shown = view(&all, ViewOptions::default(), &HashSet::new());
+        assert_eq!(shown.len(), 1, "strictly 1 row per person");
+        assert_eq!(shown[0].at, 30, "keeps newer/higher-ranked package");
     }
 }

@@ -501,7 +501,15 @@ impl Application {
         if !pinned {
             self.state.pinned.retain(|id| *id != room);
         } else if self.state.menu_choices(&room).contains(&MenuChoice::Pin) {
-            self.state.pinned.push(room);
+            if !self.state.pinned.contains(&room) {
+                self.state.pinned.push(room.clone());
+            }
+        }
+        #[cfg(feature = "cordn")]
+        if crate::cordn_chat::parse_room(&room).is_some() {
+            return vec![Effect::Backend(crate::chat::Command::Cordn(
+                crate::cordn_chat::CordnCommand::PinChat { room, pinned },
+            ))];
         }
         vec![]
     }
